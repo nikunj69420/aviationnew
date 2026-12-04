@@ -2,128 +2,281 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AviationSpot360 Ground School</title>
-  <meta name="description" content="Walk into the AviationSpot360 ground school: the campus, the reception lobby and the doors to the classrooms." />
-  <meta name="theme-color" content="#0b163a" />
-  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Airport</title>
+  <!-- the room pages' type: Fraunces (a soft, heavy variable serif, flowing italic) and Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400..600&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=31" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,300..900,0..100,0..1;1,9..144,300..900,0..100,0..1&family=Plus+Jakarta+Sans:wght@400..800&display=swap" />
+  <link rel="stylesheet" href="style.css" />
   <script type="importmap">
     { "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
     } }
   </script>
+  <!-- fetch everything the page imports at once, instead of finding it one import at a time -->
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js" />
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/loaders/GLTFLoader.js" />
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/meshopt_decoder.module.js" />
+  <link rel="modulepreload" href="main.js" />
+  <link rel="modulepreload" href="academy.js" />
+  <link rel="modulepreload" href="city.js" />
+  <link rel="modulepreload" href="streets.js" />
+  <link rel="modulepreload" href="dusk.js" />
+  <link rel="modulepreload" href="pages.js" />
+  <link rel="modulepreload" href="town.js" />
+  <link rel="modulepreload" href="outskirts.js" />
+  <link rel="modulepreload" href="terrain.js" />
+  <link rel="modulepreload" href="markings.js" />
+  <link rel="modulepreload" href="hero.js" />
+  <link rel="modulepreload" href="gpu.js" />
+  <link rel="modulepreload" href="bitmaps.js" />
+  <link rel="modulepreload" href="facade.js" />
+  <link rel="modulepreload" href="ktx2list.js" />
+  <link rel="preload" as="fetch" crossorigin href="data/city_map.json" />
 </head>
 <body>
-  <div class="cover" id="cover" aria-hidden="true"><img class="cover__img" src="tex/hero_poster.webp" alt="" fetchpriority="high" decoding="async" /></div>
-
-  <canvas class="scene" id="scene" aria-hidden="true"></canvas>
-  <div class="loader" id="loader" role="status" aria-live="polite">
-    <span class="loader__bar"><span id="loaderBar"></span></span>
-    <span class="loader__text" id="loaderText">Preparing the airfield&hellip;</span>
+  <div class="loader" id="loader">
+    <canvas class="streets" id="streets" role="img" aria-label="Loading: the city's streets drawing in"></canvas>
+    <div class="loader__ui">
+      <img src="brand/logo-white.svg" alt="AviationSpot360" class="loader__logo" width="168" height="51">
+      <p class="loader__msg">Preparing your approach</p>
+      <div class="loader__lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <p class="loader__pct" role="status"><span id="loaderPct">0</span>% loaded</p>
+    </div>
   </div>
+
+  <canvas class="webgl" id="webgl" aria-hidden="true"></canvas>
   <div class="vignette" aria-hidden="true"></div>
 
-  <header class="top">
-    <a href="https://nikunj69420.github.io/aviationspot/" class="top__brand"><img src="brand/logo-white-wordmark.svg" alt="AviationSpot360 home" /></a>
-    <button type="button" class="top__back" id="topBack" aria-label="Back to lobby"><span aria-hidden="true">&larr;</span><span>Back<span class="top__back-long"> to lobby</span></span></button>
-    <nav class="chapters" id="chapters" aria-label="Chapters">
-      <button type="button" class="chapters__toggle" id="chaptersToggle" aria-expanded="false" aria-controls="chaptersList"><span aria-hidden="true" class="chapters__burger"></span>Explore</button>
-      <div class="chapters__list" id="chaptersList">
-        <button type="button" data-go="campus">Campus</button>
-        <button type="button" data-go="lobby">Lobby</button>
-        <button type="button" data-go="A"><span class="chapters__tag">A</span>Cadet Prep</button>
-        <button type="button" data-go="B"><span class="chapters__tag">B</span>Mentorship</button>
-        <button type="button" data-go="C"><span class="chapters__tag">C</span>Airside</button>
-      </div>
-    </nav>
-    <div class="top__right">
-      <button type="button" class="top__radar" id="radarOpen"><span class="top__dot" aria-hidden="true"></span>Live radar</button>
-      <a class="btn btn--sm top__cta" href="https://nikunj69420.github.io/aviationspot/#board">Join early access</a>
+  <!-- One section per camera shot (SHOTS in main.js). The last one rests at the reception desk, where you choose a room. -->
+  <main id="story">
+    <section class="shot" data-shot="overview"></section>
+    <section class="shot" data-shot="academy-air"></section>
+    <section class="shot" data-shot="academy-street"></section>
+    <section class="shot" data-shot="forecourt"></section>
+    <section class="shot" data-shot="entrance"></section>
+    <section class="shot" data-shot="lobby"></section>
+    <section class="shot" data-shot="reception"></section>
+  </main>
+
+  <!-- the opening screen's overlay: what this is, and how to go on (it fades away as the scroll starts) -->
+  <header class="intro" id="intro">
+    <div class="intro__copy">
+      <p class="intro__eyebrow">AviationSpot360 · The airspace of awareness</p>
+      <h1 class="intro__title">Your flight deck starts <span class="intro__accent">on the ground</span></h1>
+      <p class="intro__lede">Fly into our ground school: DGCA online classes, self-study and mentorship, and the story of the pilot who started it all.</p>
+    </div>
+    <div class="intro__cue" aria-hidden="true">
+      <span class="intro__lights"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="intro__label">Scroll to fly in</span>
     </div>
   </header>
 
-  <p class="osm-credit">Fictional airfield &middot; Hangars: &ldquo;Hangar Embraer&rdquo; by Simaoelis3D, ramp crew: &ldquo;Male Ramp Worker Idle&rdquo; by Swissport Academy (modified), cars: &ldquo;Car Scene&rdquo; by toivo, airliners: &ldquo;Airbus A320-200&rdquo; by Dlourine and &ldquo;B737-800 Model&rdquo; by hikami3150, jet: &ldquo;Plane&rdquo; by Noah, roads: &ldquo;Road Modular&rdquo; by mortalityrexotable, verges: &ldquo;Field&rdquo; by Forest Run Forever (all modified), all <a href="http://creativecommons.org/licenses/by/4.0/" rel="license noopener" target="_blank">CC BY 4.0</a> &middot; Trainers: &ldquo;Cessna 180 Skywagon&rdquo; by helijah</p>
+  <button class="back" id="back" type="button" hidden aria-label="Back to the lobby">&larr;</button>
 
-  <div class="captions">
-    <section class="cap cap--intro" data-in="-1" data-hold="0.1" data-out="0.16">
-      <p class="eyebrow">AviationSpot360 Ground School</p>
-      <h1>Where every pilot's journey <em>begins.</em></h1>
-      <p class="cap__hint cap__hint--big"><span class="cap__line"></span>Scroll to enter</p>
-    </section>
-    <section class="cap cap--field" data-in="0.17" data-hold="0.21" data-out="0.3">
-      <p class="eyebrow">From the air</p>
-      <h2>The world your training <em>leads to.</em></h2>
-      <p>Trainers in the circuit, airliners at the terminal, an expressway out across the plain.</p>
-    </section>
-    <section class="cap cap--campus" data-in="0.41" data-hold="0.44" data-out="0.55">
-      <p class="eyebrow">The campus</p>
-      <h2>Off the street, <em>and in.</em></h2>
-      <p>Classrooms, a mentor's study and a door out to the airfield, all under one roof.</p>
-    </section>
-    <section class="cap cap--lobby" data-in="0.676" data-hold="0.724" data-out="0.844">
-      <p class="eyebrow">Reception &amp; lounge</p>
-      <h2>Check in, <em>settle in.</em></h2>
-      <p>Sign in at the front desk, catch the batch schedule on the notice board and wait in the lounge before class.</p>
-    </section>
-    <section class="cap cap--end" data-in="0.928" data-hold="0.97" data-out="9">
-      <p class="eyebrow">Three doors</p>
-      <h2>Choose where to <em>begin.</em></h2>
-      <div class="rooms">
-        <button type="button" data-room="A"><span class="rooms__tag">A</span><span class="rooms__body"><strong>Cadet Prep</strong><span>Aptitude, group discussion and interview practice for airline cadet selection</span></span></button>
-        <button type="button" data-room="C"><span class="rooms__tag">C</span><span class="rooms__body"><strong>Airside</strong><span>Fly over a training airfield and ride along a cadet's first lesson</span></span></button>
-        <button type="button" data-room="B"><span class="rooms__tag">B</span><span class="rooms__body"><strong>1-on-1 Mentorship</strong><span>Meet the mentor and the journey behind the advice</span></span></button>
-      </div>
-    </section>
-  </div>
-
-  <aside class="room-card" id="roomCard" aria-live="polite" hidden>
-    <button type="button" class="room-card__toggle" id="roomToggle" aria-expanded="true" aria-controls="roomCard"><span class="room-card__chev" aria-hidden="true"></span><span data-label>Hide</span></button>
-    <p class="eyebrow" data-f="eyebrow"></p>
-    <h2 data-f="title"></h2>
-    <p class="room-card__lede" data-f="lede"></p>
-    <details class="rc-more"><summary>What you’ll find here</summary><ul class="room-card__list" data-f="points"></ul></details>
-    <div class="room-card__extra" data-f="extra" hidden></div>
-    <div class="room-card__views" id="roomViews" hidden>
-      <section class="rc-group"><p class="rc-label">Viewpoints</p><div class="rc-grid" data-f="views"></div></section>
-      <section class="rc-group" data-f="rides-wrap"><p class="rc-label">Ride along</p><div class="rc-grid rc-grid--ride" data-f="rides"></div></section>
-      <div class="rc-settings">
-        <div class="rc-setting"><span class="rc-label">Light</span><div class="rc-seg" id="todRow" role="group" aria-label="Time of day"><button type="button" data-tod="day" aria-pressed="true">Day</button><button type="button" data-tod="dusk" aria-pressed="false">Dusk</button></div></div>
-        <div class="rc-setting"><span class="rc-label">Sound</span><button type="button" id="soundBtn" class="rc-switch" aria-pressed="false" aria-label="Sound"><i aria-hidden="true"></i><span>Off</span></button></div>
-      </div>
-    </div>
-    <div class="room-card__actions">
-      <button class="btn" type="button" id="engineOpen" hidden>Open engine simulator</button>
-      <a class="btn" href="https://nikunj69420.github.io/aviationspot/#board">Join early access</a>
-      <button class="btn btn--ghost" type="button" id="roomBack"><span aria-hidden="true">←</span> Back to lobby</button>
-    </div>
+  <!-- what each room is (A, B on the ground floor; D, S upstairs; C: airside, with viewpoints and ride-alongs) -->
+  <aside class="card" id="card" hidden aria-live="polite">
+    <p class="card__eyebrow" data-f="eyebrow"></p>
+    <h2 class="card__title" data-f="title"></h2>
+    <p class="card__lede" data-f="lede"></p>
+    <ul class="card__points" data-f="points"></ul>
+    <div class="card__group" data-f="views-wrap" hidden><p class="card__label">Viewpoints</p><div class="card__grid" data-f="views"></div></div>
+    <div class="card__group" data-f="rides-wrap" hidden><p class="card__label">Ride along</p><div class="card__grid" data-f="rides"></div></div>
   </aside>
+  <div class="tip" id="tip" role="tooltip"></div>
 
-  <div class="radar-ui" id="radarUi" hidden>
-    <div class="radar-ui__tabs" role="tablist" aria-label="Airspace">
-      <button type="button" role="tab" data-ap="0" aria-selected="true">Mumbai <span>VABB</span></button>
-      <button type="button" role="tab" data-ap="1" aria-selected="false">Delhi <span>VIDP</span></button>
-      <button type="button" role="tab" data-ap="2" aria-selected="false">Bengaluru <span>VOBL</span></button>
+  <!-- at the end of the walk, at reception: where would you like to go? -->
+  <nav class="doors glass" id="doors" aria-label="Reception: choose where to go" hidden>
+    <p class="doors__title">Reception · where would you like to go?</p>
+    <button type="button" data-room="A"><span class="doors__tag">A</span><span class="doors__body"><strong>Founder&rsquo;s Office</strong><span>Capt. Choudhary Sourabh, his story</span></span></button>
+    <button type="button" data-room="B"><span class="doors__tag">B</span><span class="doors__body"><strong>Team Office</strong><span>Who we are and how we work</span></span></button>
+    <button type="button" data-room="D"><span class="doors__tag doors__tag--up">1F</span><span class="doors__body"><strong>DGCA Online Classes</strong><span>Exam preparation, PAQs and WPC</span></span></button>
+    <button type="button" data-room="S"><span class="doors__tag doors__tag--up">1F</span><span class="doors__body"><strong>Self-study &amp; Mentorship</strong><span>Guidance for your own course</span></span></button>
+    <button type="button" data-room="C"><span class="doors__tag">C</span><span class="doors__body"><strong>Airside</strong><span>Out onto the airfield</span></span></button>
+  </nav>
+
+  <!-- jump anywhere -->
+  <nav class="explore" id="explore" aria-label="Explore">
+    <button type="button" class="explore__toggle glass" id="exploreToggle" aria-expanded="false" aria-controls="exploreList"><span class="explore__burger" aria-hidden="true"></span>Explore</button>
+    <div class="explore__list glass" id="exploreList">
+      <button type="button" data-go="overview">The airport</button>
+      <button type="button" data-go="school">The ground school</button>
+      <button type="button" data-go="lobby">Reception</button>
+      <button type="button" data-go="A"><span class="explore__tag">A</span>Founder&rsquo;s Office</button>
+      <button type="button" data-go="B"><span class="explore__tag">B</span>Team Office</button>
+      <button type="button" data-go="D"><span class="explore__tag">1F</span>DGCA Online Classes</button>
+      <button type="button" data-go="S"><span class="explore__tag">1F</span>Self-study &amp; Mentorship</button>
+      <button type="button" data-go="C"><span class="explore__tag">C</span>Airside</button>
     </div>
-    <button class="btn btn--ghost" type="button" id="radarBack"><span aria-hidden="true">←</span> Back to lobby</button>
-  </div>
+  </nav>
 
-  <div class="engine-ov" id="engineOv" hidden>
-    <iframe title="CFM56-5B4 turbofan simulator" loading="lazy" allow="fullscreen"></iframe>
-    <button class="btn btn--ghost engine-ov__close" type="button" id="engineClose"><span aria-hidden="true">✕</span> Close</button>
-  </div>
+  <!-- the room pages: a plain page the camera "enters" through each room's screen (content from the brand documents) -->
+  <article class="room-page" id="roomPage" data-lenis-prevent hidden aria-live="polite">
+    <header class="rp-bar">
+      <button type="button" class="rp-back" data-page-back>&larr; Back to the building</button>
+      <img src="brand/logo-white.svg" alt="AviationSpot360" class="rp-logo">
+    </header>
 
-  <div class="progress" aria-hidden="true"><span id="progressFill"></span><i style="top:41%" data-at="0.41"></i><i style="top:68%" data-at="0.68"></i><i style="top:93%" data-at="0.93"></i></div>
+    <div class="rp-route" aria-hidden="true"><div class="rp-route__fill"></div></div>
+    <section data-page="A" hidden>
+      <div class="rp-hero" data-hero="A">
+        <div class="rp-hero__text">
+          <p class="rp-eyebrow">Founder&rsquo;s Office · The person behind the vision</p>
+          <h1 tabindex="-1" class="rp-title" data-split="letters">Capt. Choudhary Sourabh</h1>
+          <p class="rp-alias"><span class="rp-accent">Flyboy</span> · CEO &amp; Founder, AviationSpot360</p>
+          <p class="rp-lede">From an ordinary background to an aviation journey: B737 rated pilot and aviation mentor, with 7+ years of experience.</p>
+          <ul class="rp-chips"><li>B737 type rated</li><li>First Officer · NSOP</li><li>7+ years</li></ul>
+        </div>
+        <div class="rp-hero__visual">
+          <div class="rp-radar" aria-hidden="true"></div>
+          <div class="rp-portrait-wrap"><img src="brand/founder.webp" alt="Capt. Choudhary Sourabh" class="rp-portrait"></div>
+        </div>
+        <svg class="rp-flight" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true"><path d="M-40 760 C 300 700, 520 820, 820 610 S 1300 260, 1680 180" /></svg>
+      </div>
+      <div class="rp-body">
+        <h2>Not every aviation dream begins with an aviation background</h2>
+        <p>&ldquo;I come from a middle-class family, just like many of you. I understand that entering aviation is not simply about having a dream. It is also about understanding the financial commitments, finding the right guidance, making informed decisions and navigating an industry that can sometimes feel unfamiliar to someone entering it for the first time.&rdquo;</p>
+        <p>&ldquo;I was never initially aware of aviation as a career option. My entry into this industry was inspired by my sister&rsquo;s dream: a dream that, unfortunately, could not be completed. That experience became the starting point of my own journey.&rdquo;</p>
+        <figure class="rp-photo" data-photo="photos/founder-cockpit.webp" hidden><img alt="Capt. Choudhary Sourabh on the flight deck" loading="lazy" decoding="async"><figcaption>On the flight deck</figcaption></figure>
+        <h2>The journey that changed everything</h2>
+        <ol class="rp-timeline">
+          <li><strong>2021</strong><span>Completed higher secondary education; the aviation journey begins.</span></li>
+          <li><strong>2022</strong><span>Commenced flight training.</span></li>
+          <li><strong>2023</strong><span>Completed flying training in approximately nine months, including the delays and practical challenges along the way.</span></li>
+          <li><strong>B737</strong><span>Boeing 737 type rating.</span></li>
+          <li><strong>Today</strong><span>First Officer at an NSOP, in the operational aviation environment.</span></li>
+        </ol>
+        <h2>Why I started the Airspace of Awareness</h2>
+        <p>&ldquo;I knew there were things I wished someone had explained clearly before I started: the realities of flight training, the importance of choosing the right FTO, examination preparation, financial commitments, career expectations and the challenges that come with entering this industry.&rdquo;</p>
+        <p>&ldquo;I didn&rsquo;t want another student to make an important decision without understanding the reality behind it. I wanted to create a space where people could ask questions, understand the process, learn from shared experiences and make decisions with greater awareness.&rdquo;</p>
+        <h2>Your background should never define your limit</h2>
+        <p>&ldquo;I am not saying the journey is easy. It isn&rsquo;t. There are financial challenges, regulatory requirements, training delays, examination hurdles and uncertainties that every aspirant must understand before entering this profession. But knowing the reality gives you the opportunity to prepare better.&rdquo;</p>
+        <blockquote>&ldquo;You don&rsquo;t need to be born into aviation to build a future in aviation. You need the right mindset, the courage to begin, the discipline to continue and the awareness to make the right decisions.&rdquo;</blockquote>
+        <p class="rp-sign">The dream may be yours. The journey will be yours. Make sure the decisions are informed.<br><strong>Yours, Flyboy</strong> · Capt. Choudhary Sourabh, CEO &amp; Founder, AviationSpot360</p>
+      </div>
+    </section>
 
-  <main class="track" id="track" aria-label="A walk from the campus entrance into the reception lobby"></main>
+    <section data-page="B" hidden>
+      <div class="rp-hero" data-hero="B">
+        <div class="rp-hero__text">
+          <p class="rp-eyebrow">Team Office · Who we are</p>
+          <h1 tabindex="-1" class="rp-title" data-split="words">From one WhatsApp channel to an aviation awareness <span class="rp-accent">movement</span></h1>
+          <p class="rp-lede">Built on transparency, driven by purpose, defined by reality. AviationSpot began with one person, one channel and a genuine intention to make useful information available.</p>
+          <p class="rp-tag"><span>5 April 2024</span> · the first transmission</p>
+        </div>
+        <div class="rp-hero__visual">
+          <div class="rp-radar" aria-hidden="true"></div>
+          <div class="rp-bignum"><strong data-count="13000" data-suffix="+">0</strong><span>people across our channels, groups and platforms</span></div>
+        </div>
+        <svg class="rp-flight" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true"><path d="M-40 200 C 380 120, 620 380, 900 420 S 1340 640, 1680 560" /></svg>
+      </div>
+      <div class="rp-body">
+        <div class="rp-stats">
+          <div><strong>5 Apr 2024</strong><span>where the journey began</span></div>
+          <div><strong>360&deg;</strong><span>awareness, education, preparation, mentorship and career guidance</span></div>
+        </div>
+        <figure class="rp-photo" data-photo="photos/team.webp" hidden><img alt="The AviationSpot team at work" loading="lazy" decoding="async"><figcaption>The team, in the Team Office</figcaption></figure>
+        <h2>Transparency before everything</h2>
+        <p>Real identity, real people and information shared openly. We chose to communicate transparently rather than hide behind anonymous identities, so people know who is behind the initiative, understand our intentions and can assess the information for themselves.</p>
+        <h2>Credibility over commercial opportunity</h2>
+        <p>As the community grew, we received promotional proposals from academies and FTOs. We chose to protect the independence of our communication, so that trust grows through the usefulness, transparency and consistency of what we share, not because someone paid for a promotion.</p>
+        <h2>The five ideas we stand for</h2>
+        <ul class="rp-cards">
+          <li><strong>Aspiration</strong>Every aviation journey begins with a dream.</li>
+          <li><strong>Guidance</strong>A clearer direction can make the journey more informed.</li>
+          <li><strong>Awareness</strong>Understand the realities, not only the possibilities.</li>
+          <li><strong>Professionalism</strong>Respect knowledge, discipline and responsibility.</li>
+          <li><strong>360&deg; perspective</strong>Look at the whole aviation picture, not just one part.</li>
+        </ul>
+        <blockquote>Facts over false promises. Awareness over promotion. Guidance over unrealistic expectations.</blockquote>
+      </div>
+    </section>
+
+    <section data-page="D" hidden>
+      <div class="rp-hero" data-hero="D">
+        <div class="rp-hero__text">
+          <p class="rp-eyebrow">First floor · DGCA Online Classes</p>
+          <h1 tabindex="-1" class="rp-title" data-split="ink">Preparation that keeps going, <span class="rp-accent">attempt after attempt</span></h1>
+          <p class="rp-lede">Recalled questions after every examination, weekly predicted compilations, DGCA updates, and preparation for airline cadet-programme selection.</p>
+          <p class="rp-tag"><span>85&ndash;89%</span> reported WPC question overlap*</p>
+        </div>
+        <div class="rp-hero__visual">
+          <div class="rp-radar" aria-hidden="true"></div>
+          <div class="rp-board" role="table" aria-label="Subjects">
+            <div class="rp-board__head" role="row"><span>Subject</span><span>Practice</span></div>
+            <div class="rp-board__row" role="row"><span data-flap="AIR NAVIGATION"></span><span data-flap="PAQ  WPC"></span></div>
+            <div class="rp-board__row" role="row"><span data-flap="METEOROLOGY"></span><span data-flap="PAQ  WPC"></span></div>
+            <div class="rp-board__row" role="row"><span data-flap="AIR REGULATIONS"></span><span data-flap="PAQ  WPC"></span></div>
+            <div class="rp-board__row" role="row"><span data-flap="TECHNICAL GENERAL"></span><span data-flap="PAQ  WPC"></span></div>
+            <div class="rp-board__row" role="row"><span data-flap="RTR (A) PART 2"></span><span data-flap="RECALLED"></span></div>
+            <div class="rp-board__row" role="row"><span data-flap="CADET PREP"></span><span data-flap="APT GD INT"></span></div>
+          </div>
+        </div>
+        <svg class="rp-flight" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true"><path d="M-40 820 C 340 760, 700 860, 980 700 S 1380 420, 1680 380" /></svg>
+      </div>
+      <div class="rp-body">
+        <h2>PAQ: Previously Attempted Questions</h2>
+        <p>After every examination, students who appeared voluntarily share the questions they can remember. We organise and circulate them so that upcoming candidates can understand question patterns and practise more effectively, and we have kept doing it across examination attempts.</p>
+        <h2>WPC: Weekly Predicted Compilation</h2>
+        <p>Predicted questions and examination-oriented material, compiled every week from observed patterns, available information and student feedback. Across successive attempts, our compilations showed a reported question overlap of approximately 85&ndash;89%.</p>
+        <figure class="rp-photo" data-photo="photos/dgca-class.webp" hidden><img alt="A live DGCA online class in progress" loading="lazy" decoding="async"><figcaption>A live DGCA class</figcaption></figure>
+        <h2>RTR Part 2 and DGCA updates</h2>
+        <p>Recalled RTR Part 2 questions shared after examinations, plus DGCA notifications, official notices, circulars and important updates: preparation is not only about the subject, but also about staying informed.</p>
+        <h2>Subjects and cadet preparation</h2>
+        <ul class="rp-cards">
+          <li><strong>Air Navigation</strong></li><li><strong>Meteorology</strong></li><li><strong>Air Regulations</strong></li><li><strong>Technical General</strong></li><li><strong>RTR (A)</strong></li>
+          <li><strong>Cadet prep</strong>Aptitude, group discussion and interview practice</li>
+        </ul>
+        <p class="rp-note">Recalled questions are student-reported recollections and should be used as supplementary practice material, not as official examination papers or a guarantee of future questions. Any accuracy figure depends on how it was calculated and the attempt concerned; it is not a guarantee of examination performance.</p>
+      </div>
+    </section>
+
+    <section data-page="S" hidden>
+      <div class="rp-hero" data-hero="S">
+        <div class="rp-hero__text">
+          <p class="rp-eyebrow">First floor · Self-study &amp; Mentorship</p>
+          <h1 tabindex="-1" class="rp-title" data-split="line">Charting your <span class="rp-accent">own</span> course</h1>
+          <p class="rp-lede">Mentorship without the sales pitch: individual guidance for students, cadets and parents, and a structured Self-Study Mentorship Programme for those preparing on their own.</p>
+        </div>
+        <div class="rp-hero__visual">
+          <div class="rp-radar" aria-hidden="true"></div>
+          <svg class="rp-plan" viewBox="0 0 600 600" aria-label="Direction, accountability, guidance, clarity">
+            <path class="rp-plan__route" d="M70 500 C 140 360, 260 420, 300 300 S 420 120, 530 90" />
+            <g class="rp-plan__wp" data-at="0"><circle cx="70" cy="500" r="7"/><text x="88" y="520">DIRECTION</text></g>
+            <g class="rp-plan__wp" data-at="0.36"><circle cx="232" cy="398" r="7"/><text x="250" y="420">ACCOUNTABILITY</text></g>
+            <g class="rp-plan__wp" data-at="0.62"><circle cx="330" cy="246" r="7"/><text x="348" y="268">GUIDANCE</text></g>
+            <g class="rp-plan__wp" data-at="1"><circle cx="530" cy="90" r="7"/><text x="430" y="70">CLARITY</text></g>
+            <path class="rp-plan__plane" d="M0 -9 L4 -2 L13 2 L13 5 L4 3 L3 9 L6 11 L6 13 L0 11.5 L-6 13 L-6 11 L-3 9 L-4 3 L-13 5 L-13 2 L-4 -2 Z" />
+          </svg>
+        </div>
+        <svg class="rp-flight" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true"><path d="M-40 640 C 260 560, 560 700, 860 520 S 1320 300, 1680 260" /></svg>
+      </div>
+      <div class="rp-body">
+        <h2>Beyond information: personal mentorship</h2>
+        <p>Students had questions about their own journeys: examination planning, medical requirements, flying-school selection, training pathways and career decisions. Many needed help understanding how the information applied to their own circumstances, so we introduced dedicated aviation mentorship focused on genuine guidance, practical information and transparency.</p>
+        <figure class="rp-photo" data-photo="photos/mentorship.webp" hidden><img alt="A one-to-one mentorship session" loading="lazy" decoding="async"><figcaption>A one-to-one mentorship session</figcaption></figure>
+        <h2>The Self-Study Mentorship Programme</h2>
+        <p>A significant number of students choose the self-study route for DGCA examinations but struggle with direction, planning and consistency. The programme gives them a systematic approach, preparation direction, accountability and mentorship while they continue studying independently.</p>
+        <ul class="rp-cards">
+          <li><strong>Direction</strong>A structured approach to your preparation</li>
+          <li><strong>Accountability</strong>Support that keeps you consistent</li>
+          <li><strong>Guidance</strong>FTO selection, flight-training pathways and other important decisions</li>
+          <li><strong>Accessible</strong>Charges kept minimal so it stays within reach</li>
+        </ul>
+        <blockquote>Our objective was never to sell aviation dreams. It was to help students navigate their aviation journey with greater clarity.</blockquote>
+      </div>
+    </section>
+    <footer class="rp-foot"><button type="button" class="rp-back" data-page-back>&larr; Back to the building</button><span>AviationSpot360 · The Airspace of Awareness</span></footer>
+  </article>
+
+  <p class="map-credit">Streets: &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
+  <div class="debug" id="debug" hidden></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/gsap.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/ScrollTrigger.min.js"></script>
   <script src="https://unpkg.com/lenis@1.1.13/dist/lenis.min.js"></script>
-  <script type="module" src="main.js?v=229"></script>
+  <script type="module" src="main.js"></script>
 </body>
 </html>
