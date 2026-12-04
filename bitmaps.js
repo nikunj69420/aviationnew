@@ -13,6 +13,8 @@
 import * as THREE from 'three';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { KTX2 } from './ktx2list.js';
+import { LOW_MEM } from './tier.js';
+import { dropMips } from './gpu.js';
 
 const supported = typeof createImageBitmap !== 'undefined' && typeof ImageBitmap !== 'undefined';
 let ktx2 = null;
@@ -57,6 +59,7 @@ export class BitmapTextureLoader extends THREE.Loader {
         tex.magFilter = THREE.LinearFilter;
         tex.needsUpdate = true;
         tex.userData.ktx2 = true;
+        if (LOW_MEM) dropMips(tex, 512);   // (a light device, tier.js: the ground and wall photographs at 512 px)
         onLoad?.(tex);
         this.manager.itemEnd(url);
       }, onProgress, (e) => { console.warn('KTX2 failed, image left empty:', k, e); onError?.(e); this.manager.itemError(url); this.manager.itemEnd(url); });

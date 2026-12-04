@@ -3,6 +3,7 @@
 // group, so the airport scene can place it anywhere. Building space: the facade sits on z = 0 facing +z, the lobby
 // runs back to z = -14 (x -8..8), the rooms behind it, and door C's corridor ends in sliding doors at z = -23.
 import * as THREE from 'three';
+import { texCap } from './tier.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -15,6 +16,9 @@ let scene = null;     // the building's group (every helper's default parent)
 let renderer = null;
 let MAX_ANISO = 4;
 let T, M;
+// ?school=new: the redesigned exterior (a wing for a roof, a tail-fin sign): buildWing below
+const SCHOOL_NEW = new URLSearchParams(location.search).get('school') === 'new';
+let LOGO_IMG = null;
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (t) => t * t * (3 - 2 * t);
 const rand = mulberry32(360);
@@ -69,6 +73,7 @@ function screenTex(base, overlay, room) {
   const src = base.image, c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
   const g = c.getContext('2d'); g.drawImage(src, 0, 0);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO;
+  t.userData.live = base.userData.live = true;   // (redrawn, and drawn from: their pixels stay in memory, gpu.js releaseUploaded)
   SCREENS.push({ g, src, t, overlay, room, at: 0 });
   return t;
 }
@@ -452,6 +457,7 @@ function makeMaterials(T) {
   M.wayfinding = std({ map: T.wayfinding, emissive: 0xffffff, emissiveMap: T.wayfinding, emissiveIntensity: 0.35, roughness: 0.85 });
   M.monument = std({ map: T.monument, emissive: 0xffffff, emissiveMap: T.monument, emissiveIntensity: 0.2, roughness: 0.85, metalness: 0 });
   M.stone = std({ color: 0x5d5a57, roughness: 0.85 });
+  if (SCHOOL_NEW) { M.wall.color.set(0xeee6d8); M.wallWarm.color.set(0xd8ccb8); M.floor.color.set(0xf3ece2); }   // (the new design: warmer)
   return M;
 }
 const leafGeos = [];
@@ -662,7 +668,7 @@ function buildExterior() {
   clad(7.2, 4.4, 0.8, 4.4, 2.2, -22.6);
   clad(1.6, 1.4, 0.8, 0, 3.7, -22.6);
   dropFace(clad(28, 4.6, 23, 0, 6.7, -11.5), 3);
-  roof(28, 23, 9.0, -11.5);
+  if (!SCHOOL_NEW) roof(28, 23, 9.0, -11.5);   // (the new design's wing covers the roof)
   box(16, 0.8, 0.5, M.claddingDeep, 0, 4.0, -0.25);   // lobby fascia
   // front lining between glass and side blocks
   box(2, 3.6, 0.3, M.claddingPlain, -7, 1.8, -0.15);
@@ -676,7 +682,7 @@ function buildExterior() {
     box(w, 0.08, 0.12, M.mullion, cx, 5.0, 0.06);
     box(w, 0.08, 0.12, M.mullion, cx, 8.2, 0.06);
     box(w, 0.06, 0.08, M.mullion, cx, 7.45, 0.06);
-    for (let i = 0; i <= 6; i++) box(0.1, 3.3, 0.55, M.claddingDeep, cx - w / 2 + (w / 6) * i, 6.6, 0.28);
+    for (let i = 0; i <= 6; i++) box(0.1, 3.3, 0.55, M.claddingDeep, cx - w / 2 + (w / 6) * i, 6.6, 0.28).rotation.y = SCHOOL_NEW ? side * 0.55 : 0;
   }
   box(8.6, 3.6, 0.36, M.claddingDeep, 0, 6.6, 0.18);
   const logo = panel(6.8, 6.8 * (473 / 1564), M.logo, 0, 6.6, 0.37, '+z', scene, { cast: false, receive: false });
@@ -747,8 +753,9 @@ function buildExterior() {
     box(0.9, 0.08, 0.22, M.metalDark, lx - side * 0.4, 5.2, lz);
     box(0.6, 0.02, 0.16, M.lightWarm, lx - side * 0.5, 5.15, lz, scene, { cast: false, receive: false });
   }
-  // Monument sign beside the head of the path
+  // Monument sign beside the head of the path (the new design has a tail fin there instead: buildWing)
   const mg = new THREE.Group();
+  mg.visible = !SCHOOL_NEW;
   mg.position.set(6.4, 0, 15.5);
   mg.rotation.y = -0.32;
   scene.add(mg);
@@ -783,7 +790,119 @@ function buildExterior() {
   soffit.material.map = repeatOf(M.wood.map, 6, 1);
   for (let i = 0; i < 24; i++) box(0.012, 0.012, 3.0, M.claddingDeep, -3.45 + i * 0.3, 3.13, 1.6, scene, { cast: false });
   // a pair of trees beyond the planters, on the lawn
+  if (SCHOOL_NEW) buildWing();
 }
+/** The redesigned exterior (?school=new). The building keeps its rooms, doors and floors; outside it gains:
+ *  - a wing for a roof: an aerofoil section 3 m deep at its thickest, floating 0.6 m clear of the upper storey,
+ *    swept and tapered to upturned winglets, its leading edge out over the forecourt as a deep canopy; white on top
+ *    with the brand's cyan along the leading edge and the logo across it (for the views from above), warm timber
+ *    underneath, a cyan light line under the leading edge, red and green navigation lights on the tips
+ *  - raked V struts carrying the leading edge either side of the forecourt
+ *  - an aircraft's tail fin in place of the monument sign */
+function buildWing() {
+  const S = 18;                                                     // half-span (m)
+  const NS = 90, NC = 36;
+  const TIP = 0.86;                                                 // where the winglet starts to turn up
+  const chord = (s) => 32 * (1 - 0.22 * Math.abs(s) ** 2.2);
+  const zLE = (s) => 7.2 - 5 * s * s;                               // the leading edge, swept back towards the tips
+  const yt = (c) => 5 * 0.075 * (0.2969 * Math.sqrt(c) - 0.126 * c - 0.3516 * c * c + 0.2843 * c ** 3 - 0.1036 * c ** 4); // NACA, per unit chord
+  const at = (s, c, upper) => {
+    const a = Math.abs(s), u = a > TIP ? (a - TIP) / (1 - TIP) : 0, k = 1 - 0.55 * u;
+    const x = Math.sign(s) * (a <= TIP ? a * S : TIP * S + (1 - TIP) * S * u * (1 - 0.45 * u));
+    const ch = chord(s), y0 = 9.9 + 1.2 * (1 - c) ** 2 + 3.2 * u * u, h = yt(c) * ch * k;
+    return new THREE.Vector3(x, upper ? y0 + 2 * h : y0 - 0.2 * h, zLE(s) - c * ch);
+  };
+  const cs = [...Array(NC + 1)].map((_, j) => (1 - Math.cos((Math.PI * j) / NC)) / 2);   // (cosine spacing: a round nose)
+  const grid = (upper) => [...Array(NS + 1)].map((_, i) => cs.map((c) => at(-1 + (2 * i) / NS, c, upper)));
+  const sheet = (rows, uvf, flip) => {
+    const nJ = rows[0].length, pos = [], uv = [], idx = [];
+    rows.forEach((row, i) => row.forEach((p, j) => { pos.push(p.x, p.y, p.z); uv.push(...uvf(i, j)); }));
+    for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < nJ - 1; j++) {
+      const a = i * nJ + j, b = (i + 1) * nJ + j, c = a + 1, d = b + 1;
+      if (flip) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx); g.computeVertexNormals(); return g;
+  };
+
+  // the livery on top: white panels, the cyan leading edge, the logo in navy across the middle
+  const top = canvasTex(2048, 1024, (g, w, h) => {
+    g.fillStyle = '#eef0f2'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(120,128,140,0.35)'; g.lineWidth = 2;
+    for (let i = 1; i < 20; i++) { g.beginPath(); g.moveTo((i * w) / 20, 0); g.lineTo((i * w) / 20, h); g.stroke(); }
+    for (let i = 1; i < 14; i++) { g.beginPath(); g.moveTo(0, (i * h) / 14); g.lineTo(w, (i * h) / 14); g.stroke(); }
+    g.fillStyle = '#00a2e5'; g.fillRect(0, h * 0.92, w, h * 0.06);                 // (canvas bottom = the leading edge)
+    g.fillStyle = '#111c44'; g.fillRect(0, h * 0.9, w, h * 0.012);
+    if (LOGO_IMG && LOGO_IMG.width) {
+      const lw = w * 0.6, lh = h * 0.22, c = document.createElement('canvas'); c.width = 1564; c.height = 473;
+      const cg = c.getContext('2d'); cg.drawImage(LOGO_IMG, 0, 0, c.width, c.height);
+      cg.globalCompositeOperation = 'source-in'; cg.fillStyle = '#111c44'; cg.fillRect(0, 0, c.width, c.height);
+      g.drawImage(c, (w - lw) / 2, h * 0.36, lw, lh);
+    }
+  });
+  const topMat = new THREE.MeshStandardMaterial({ name: 'wing_top', map: top, roughness: 0.38, metalness: 0.3 });
+  const slats = canvasTex(512, 32, (g, w, h) => {
+    const tones = ['#d3a46c', '#c7965e', '#dcb07a', '#bf8c55', '#d0a067'];
+    for (let x = 0, k = 0; x < w; x += 16, k++) { g.fillStyle = tones[k % 5]; g.fillRect(x, 0, 13, h); g.fillStyle = '#3a2414'; g.fillRect(x + 13, 0, 3, h); }
+  });
+  slats.wrapS = slats.wrapT = THREE.RepeatWrapping;
+  const underMat = new THREE.MeshStandardMaterial({ name: 'wing_soffit', map: slats, roughness: 0.75, emissive: 0xffd2a0, emissiveMap: slats, emissiveIntensity: 0.2 });
+  const up = grid(true), lo = grid(false);
+  const wing = new THREE.Group(); wing.name = 'school_wing'; scene.add(wing);
+  wing.add(new THREE.Mesh(sheet(up, (i, j) => [i / NS, cs[j]], false), topMat));   // (v 0 at the leading edge: the canvas's bottom)
+  wing.add(new THREE.Mesh(sheet(lo, (i, j) => [(up[i][0].x + S) / 2.4, cs[j] * 4], true), underMat));
+  // the tip faces (the winglets' ends)
+  for (const i of [0, NS]) wing.add(new THREE.Mesh(sheet([up[i], lo[i]], () => [0.5, 0.5], i === 0), topMat));
+  wing.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  // the light line under the leading edge, and the navigation lights on the tips (red on the left, green on the right,
+  // as a pilot facing the street would have them), a strobe on each that flashes
+  const led = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.32, 1.25, 2.1) });
+  const lePts = [...Array(41)].map((_, k) => at(-TIP + (2 * TIP * k) / 40, 0.02, false).add(new THREE.Vector3(0, -0.06, 0)));
+  add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lePts), 120, 0.05, 6), led), wing, { cast: false, receive: false });
+  const lamp = (col, p, r = 0.16) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: col })); m.position.copy(p); wing.add(m); return m; };
+  lamp(new THREE.Color(3, 0.15, 0.1), at(1, 0.03, true));
+  lamp(new THREE.Color(0.1, 2.6, 0.5), at(-1, 0.03, true));
+  for (const s of [-1, 1]) {
+    const st = lamp(new THREE.Color(4, 4, 4), at(s, 0.97, true), 0.12);
+    st.onBeforeRender = () => { const t = performance.now() % 1400; st.material.color.setScalar(t < 70 || (t > 200 && t < 270) ? 5 : 0.05); };
+  }
+
+  // the struts: a raked V either side of the forecourt, and short posts from the upper storey's roof
+  const lowerAt = (x, z) => { const s = x / S, c = (zLE(s) - z) / chord(s); return at(s, Math.min(1, Math.max(0, c)), false).y; };
+  const rod = (a, b, r0, r1, mat) => {
+    const len = a.distanceTo(b), g = new THREE.CylinderGeometry(r1, r0, len, 14).rotateX(Math.PI / 2);
+    const m = new THREE.Mesh(g, mat); m.position.copy(a).add(b).multiplyScalar(0.5); m.lookAt(b);
+    return add(m, scene);
+  };
+  const strut = new THREE.MeshStandardMaterial({ name: 'wing_strut', color: 0xf2f3f5, roughness: 0.35, metalness: 0.5 });
+  for (const sx of [-1, 1]) {
+    const base = new THREE.Vector3(sx * 7.4, 0, 5.6);
+    for (const [dx, dz] of [[-1.6, 1.0], [1.6, -0.6]]) {
+      const tx = sx * 7.4 + dx, tz = 5.6 + dz;
+      rod(base, new THREE.Vector3(tx, lowerAt(tx, tz) + 0.05, tz), 0.2, 0.13, strut);
+    }
+    cyl(0.32, 0.36, 0.25, M.cyanLine, sx * 7.4, 0.125, 5.6, scene, 20);             // the struts' foot, ringed in cyan
+    for (const [x, z] of [[sx * 11, -4], [sx * 11, -18], [sx * 4, -11]]) cyl(0.14, 0.14, lowerAt(x, z) - 9, M.metalDark, x, (9 + lowerAt(x, z)) / 2, z, scene, 10);
+  }
+
+  // the tail fin: navy, a cyan rudder, the school's sign on it, a red light on top
+  const fin = new THREE.Group(); fin.position.set(6.4, 0, 15.5); fin.rotation.y = -0.32; scene.add(fin);
+  const ext = (pts, d, mat) => {
+    const sh = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 2 }).translate(0, 0, -d / 2);
+    return add(new THREE.Mesh(g, mat), fin);
+  };
+  ext([[-2.6, 0.2], [2.0, 0.2], [2.5, 4.8], [1.0, 4.8]], 0.34, M.claddingDeep);
+  ext([[1.6, 0.35], [2.03, 0.35], [2.49, 4.62], [2.06, 4.62]], 0.38, M.paintCyan);
+  box(5.6, 0.2, 1.1, M.stone, -0.2, 0.1, 0, fin);
+  panel(3.0, 3.0 * (820 / 2048), M.monument, 0.3, 1.25, 0.23, '+z', fin, { cast: false, receive: false });
+  const red = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.2, 0.1) }));
+  red.position.set(1.75, 4.9, 0); fin.add(red);
+  rbox(4.2, 0.5, 0.8, 0.18, M.hedge, -0.3, 0.25, -0.8, fin);
+}
+
 
 const CODE_TREES = [];
 function tree(x, z) {
@@ -829,9 +948,11 @@ function buildLobby() {
   // Ceiling: recessed panels and a perimeter cove
   for (const x of [-4, 0, 4]) for (const z of [-2.6, -6.2, -9.8, -12.6]) {
     if (x === 4 && (z === -6.2 || z === -9.8)) continue; // pendants live over the lounge
-    box(0.62, 0.02, 0.62, M.mullion, x, h - 0.008, z, scene, { cast: false, receive: false });
-    box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02, z, scene, { cast: false, receive: false });
+    const dy = SCHOOL_NEW ? 0.15 : 0;   // (the new design: hung just below its oak slat ceiling)
+    box(0.62, 0.02, 0.62, M.mullion, x, h - 0.008 - dy, z, scene, { cast: false, receive: false });
+    box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02 - dy, z, scene, { cast: false, receive: false });
   }
+  if (SCHOOL_NEW) buildLobbyNew();
 
   buildReception();
   buildLounge();
@@ -858,7 +979,7 @@ function buildLobby() {
   key.position.set(0, h - 0.1, -7.2);
   key.target.position.set(0, 0, -7.4);
   key.castShadow = true;
-  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.mapSize.setScalar(texCap(2048));
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.02;
   key.shadow.radius = 6;
@@ -981,6 +1102,65 @@ function buildReception() {
   prop('sand_coatstand', LOBBY.x1 - 0.45, 0, -3.85, 0, { y: 1.8 });
   for (const sx of [-1, 1]) prop('sand_snake_plant', sx * 5.9, 0, -0.75, sx, { y: 1.05 });
 }
+
+/** The new design's lobby (?school=new): an oak slat ceiling, a compass rose in the floor before reception, and a
+ *  split-flap departures board over the right-hand seats with the day's classes. All static: it is baked with the rest
+ *  (models/lobby_baked_new.glb). */
+function buildLobbyNew() {
+  const { x0, x1, z1, h } = LOBBY;
+  // oak slats under the ceiling, running back from the doors to reception and beyond
+  const slat = std2({ name: 'oak_slat', map: T.wood, color: 0xd9b27e, roughness: 0.8 });
+  for (let x = x0 + 0.1; x < x1 - 0.05; x += 0.16) box(0.05, 0.1, -z1 - 0.45, slat, x, h - 0.07, (z1 - 0.35) / 2 + 0.05, scene, { cast: false });
+  box(x1 - x0, 0.12, 0.08, slat, 0, h - 0.06, -0.4, scene, { cast: false });              // a header at the glass
+  // the compass rose: north (-z, true north in the airport) toward reception
+  const rose = canvasTex(1024, 1024, (g, w, h2) => {
+    const c = w / 2, R = w / 2;
+    g.fillStyle = '#111c44'; g.beginPath(); g.arc(c, c, R, 0, 7); g.fill();
+    g.fillStyle = '#efe7d9'; g.beginPath(); g.arc(c, c, R * 0.9, 0, 7); g.fill();
+    g.strokeStyle = '#b89356'; g.lineWidth = 6; g.beginPath(); g.arc(c, c, R * 0.86, 0, 7); g.stroke();
+    g.lineWidth = 3; for (let i = 0; i < 72; i++) { const a = (i / 72) * Math.PI * 2, r0 = R * (i % 2 ? 0.8 : 0.76); g.beginPath(); g.moveTo(c + Math.cos(a) * r0, c + Math.sin(a) * r0); g.lineTo(c + Math.cos(a) * R * 0.86, c + Math.sin(a) * R * 0.86); g.stroke(); }
+    const point = (a, len, wid, col1, col2) => {
+      const dx = Math.sin(a), dy = -Math.cos(a), px = -dy, py = dx;
+      g.fillStyle = col1; g.beginPath(); g.moveTo(c, c); g.lineTo(c + dx * len, c + dy * len); g.lineTo(c + px * wid, c + py * wid); g.closePath(); g.fill();
+      g.fillStyle = col2; g.beginPath(); g.moveTo(c, c); g.lineTo(c + dx * len, c + dy * len); g.lineTo(c - px * wid, c - py * wid); g.closePath(); g.fill();
+    };
+    for (let k = 0; k < 8; k++) point(Math.PI / 8 + (k * Math.PI) / 4, R * 0.5, R * 0.07, '#7f8a99', '#c3cad3');
+    for (let k = 0; k < 4; k++) point(Math.PI / 4 + (k * Math.PI) / 2, R * 0.6, R * 0.1, '#00a2e5', '#5cc6f0');
+    for (let k = 0; k < 4; k++) point((k * Math.PI) / 2, R * 0.74, R * 0.13, '#111c44', '#2c3d77');
+    g.fillStyle = '#b89356'; g.beginPath(); g.arc(c, c, R * 0.05, 0, 7); g.fill();
+    g.fillStyle = '#111c44'; g.font = `700 ${R * 0.13}px Georgia, serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const [t, a] of [['N', 0], ['E', 1], ['S', 2], ['W', 3]]) { const an = (a * Math.PI) / 2; g.fillText(t, c + Math.sin(an) * R * 0.82, c - Math.cos(an) * R * 0.82); }
+  });
+  const roseMesh = mesh(new THREE.CircleGeometry(1.35, 64), std2({ name: 'compass_rose', map: rose, roughness: 0.35, metalness: 0.05 }), 0, 0.006, -4.3, scene, { cast: false, receive: true });
+  roseMesh.rotation.x = -Math.PI / 2;
+  // the departures board: the day's classes, split-flap style, lit
+  const board = canvasTex(1536, 560, (g, w, hh) => {
+    g.fillStyle = '#0b0f17'; g.fillRect(0, 0, w, hh);
+    g.fillStyle = '#ffc531'; g.font = '700 52px "Segoe UI", Arial, sans-serif'; g.textBaseline = 'middle';
+    g.fillText('DEPARTURES', 40, 52); g.fillStyle = '#9aa7b8'; g.font = '600 30px "Segoe UI", Arial, sans-serif'; g.fillText("TODAY'S CLASSES", 380, 56);
+    const cols = [40, 230, 860, 1060], head = ['TIME', 'CLASS', 'ROOM', 'REMARKS'];
+    g.fillStyle = '#6f7d90'; g.font = '600 26px "Segoe UI", Arial, sans-serif'; head.forEach((t, i) => g.fillText(t, cols[i], 112));
+    const rows = [['09:30', 'AIR NAVIGATION', 'D', 'BOARDING', '#47d16c'], ['11:00', 'METEOROLOGY', 'D', 'ON TIME', '#e8edf3'], ['12:30', 'AIR REGULATIONS', 'D', 'ON TIME', '#e8edf3'],
+      ['14:00', 'TECHNICAL GENERAL', 'D', 'ON TIME', '#e8edf3'], ['15:30', 'RTR(A) PRACTICE', 'S', 'GATE OPEN', '#ffc531'], ['17:00', 'MENTOR HOUR', 'B', 'ON TIME', '#e8edf3']];
+    rows.forEach((r, k) => {
+      const y = 160 + k * 66;
+      const cell = (txt, x, n, col) => {
+        for (let i = 0; i < n; i++) {
+          const cx = x + i * 38;
+          g.fillStyle = '#1b2230'; g.fillRect(cx, y - 26, 34, 54);
+          g.fillStyle = '#0b0f17'; g.fillRect(cx, y - 1, 34, 2);
+          const ch = txt[i] ?? ''; if (!ch.trim()) continue;
+          g.fillStyle = col; g.font = '700 36px Consolas, "Courier New", monospace'; g.textAlign = 'center'; g.fillText(ch, cx + 17, y + 2); g.textAlign = 'left';
+        }
+      };
+      cell(r[0], cols[0], 5, '#e8edf3'); cell(r[1], cols[1], 16, '#e8edf3'); cell(r[2], cols[2], 1, '#e8edf3'); cell(r[3], cols[3], 10, r[4]);
+    });
+  });
+  const boardMat = std2({ name: 'departures_board', map: board, emissive: 0xffffff, emissiveMap: board, emissiveIntensity: 0.9, roughness: 0.5 });
+  box(0.08, 1.16, 3.1, M.frameBlack, x1 - 0.05, 2.7, -2.6);
+  panel(3.0, 3.0 * (560 / 1536), boardMat, x1 - 0.095, 2.7, -2.6, '-x', scene, { cast: false, receive: false });
+}
+const std2 = (o) => new THREE.MeshStandardMaterial(o);
 
 function pendant(x, z, y, withLight = false) {
   const prof = [new THREE.Vector2(0.02, 0.32), new THREE.Vector2(0.06, 0.3), new THREE.Vector2(0.15, 0.12), new THREE.Vector2(0.2, 0.0), new THREE.Vector2(0.195, 0.0)];
@@ -1181,7 +1361,7 @@ function buildTrafficScreen(wallX, y, z) {
   const c = document.createElement('canvas');
   c.width = 1920; c.height = 1080;
   TRAFFIC.ctx = c.getContext('2d');
-  TRAFFIC.tex = new THREE.CanvasTexture(c);
+  TRAFFIC.tex = new THREE.CanvasTexture(c); TRAFFIC.tex.userData.live = true;
   TRAFFIC.tex.colorSpace = THREE.SRGBColorSpace;
   TRAFFIC.tex.anisotropy = MAX_ANISO;
   // self-lit and matte, so lobby lights don't wash it out
@@ -1961,7 +2141,7 @@ function buildLift() {
   panel(xb - xw, top, shaftMat, (xw + xb) / 2, top / 2, z - d / 2 - 0.1, '+z');
   // the floor display: one canvas, shown above both landings and inside the car
   const ic = document.createElement('canvas'); ic.width = 256; ic.height = 96;
-  const ig = ic.getContext('2d'), indTex = new THREE.CanvasTexture(ic); indTex.colorSpace = THREE.SRGBColorSpace;
+  const ig = ic.getContext('2d'), indTex = new THREE.CanvasTexture(ic); indTex.colorSpace = THREE.SRGBColorSpace; indTex.userData.live = true;
   let shown = '';
   LIFT_RIG.setFloor = (label, dir) => {
     const key = label + dir; if (key === shown) return; shown = key;
@@ -2677,8 +2857,10 @@ function placeFurn(name, x, y, z, yaw = 0, parent = scene) {
 }
 function buildAviationTouches() {
   // Taxiway-style centreline: a dashed steel inlay leading to the doors, with a stop bar
-  for (let z = -1.6; z > -6.0; z -= 1.3) box(0.035, 0.003, 0.8, M.inlay, 0, 0.0055, z - 0.4, scene, { cast: false });
-  box(3.6, 0.003, 0.035, M.inlay, 0, 0.0055, -6.6, scene, { cast: false });   // the stop bar, in front of reception
+  if (!SCHOOL_NEW) {   // (the new design has a compass rose in the floor instead: buildLobbyNew)
+    for (let z = -1.6; z > -6.0; z -= 1.3) box(0.035, 0.003, 0.8, M.inlay, 0, 0.0055, z - 0.4, scene, { cast: false });
+    box(3.6, 0.003, 0.035, M.inlay, 0, 0.0055, -6.6, scene, { cast: false });   // the stop bar, in front of reception
+  }
 
   // Hanging wayfinding sign over the walkway
   const sy = 2.95, sz = -3.4;
@@ -2801,7 +2983,7 @@ const TEAM_OLD = new THREE.Box3(new THREE.Vector3(0.95, 0.03, ROOM.z1 + 0.3), ne
 const TEAM_PLANTS = [[7.45, ROOM.z1 + 1.0], [7.45, ROOM.z0 - 0.7]], _tv = new THREE.Vector3(), _tb = new THREE.Box3();
 const inTeamOld = (x, y, z) => TEAM_OLD.containsPoint(_tv.set(x, y, z)) && !TEAM_PLANTS.some(([px, pz]) => Math.hypot(x - px, z - pz) < 0.8);
 async function loadBakedLobby() {
-  if (!LOBBY_BAKE_CURRENT) {
+  if (!LOBBY_BAKE_CURRENT || BAKE_MODE === 'lobby') {   // (exporting a bake: the live interior and its lights)
     // no current bake: the interior's point and spot lights would go into every shader in the scene (and halve the
     // frame rate), so outside bake mode they go anyway, and the rooms are lit by the sky, the sun and their own glow
     if (!BAKE_MODE) { const ls = []; scene.traverse((l) => { if (l.isPointLight || l.isSpotLight) ls.push(l); }); for (const l of ls) { l.removeFromParent(); l.target?.removeFromParent(); } }
@@ -2809,7 +2991,7 @@ async function loadBakedLobby() {
   }
   let gl, lm;
   try {
-    [gl, lm] = await Promise.all([gltfLoader.loadAsync('models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync('tex/lobby_lightmap.webp?v=6')]);
+    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=1' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? 'tex/lobby_lightmap_new.webp?v=1' : 'tex/lobby_lightmap.webp?v=6')]);
   } catch (e) { console.warn('baked lobby: keeping the live interior', e); return false; }
   lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1; lm.flipY = false; lm.anisotropy = MAX_ANISO;
   const live = lobbyStaticMeshes(), byKey = new Map();
@@ -2925,6 +3107,7 @@ export async function buildAcademy({ renderer: r }) {
   let logoImg;
   try { logoImg = await loadImage('brand/logo-white.svg'); } catch (e) { logoImg = document.createElement('canvas'); }
   T = makeTextures(logoImg);
+  LOGO_IMG = logoImg;
   M = makeMaterials(T);
   const tm = (l) => { if (/[?&]debug/.test(location.search)) (window.__loadLog ||= []).push(`  school ${l} ${(performance.now() / 1000).toFixed(1)}s`); };
   tm('start');

@@ -17,11 +17,18 @@ import { startStreets, orderStreets } from './streets.js';
 import { gradeSky, buildLamps, buildClouds, buildBirds, createBloom } from './dusk.js';
 import { buildOutskirts, FIELDS_GLSL } from './outskirts.js';
 import { TOWN_BOUNDS, TOWN_GLSL } from './town.js';
-import { capTextures, matte } from './gpu.js';
+import { capTextures, matte, releaseUploaded } from './gpu.js';
+import { LOW_MEM, markLowMemory, texCap } from './tier.js';
 import { facadeFinish } from './facade.js';
 import { BitmapTextureLoader, initKTX2 } from './bitmaps.js';
+import { buildNewTerminal } from './terminal_new.js';
+import { buildRoadsNew, mouths as roadMouths, medianCuts, FOB_X } from './roads_new.js';
 
 const DEBUG = new URLSearchParams(location.search).has('debug');
+// the passenger terminal is built in code (terminal_new.js); ?terminal=old brings back the earlier terminal2 model
+const TERMINAL_NEW = new URLSearchParams(location.search).get('terminal') !== 'old';
+// the landside roads' layout (roads_new.js: crossroads, rounded mouths, crossings, signals, a foot overbridge); ?roads=old for the earlier one
+const ROADS_NEW = new URLSearchParams(location.search).get('roads') === 'new';   // (live site: the earlier layout until the new one is finished; ?roads=new to see it)
 // ?bake=impostors: photograph the town's building models into impostors/ (with tools/bake_receiver.py running)
 const BAKE_IMPOSTORS = new URLSearchParams(location.search).get('bake') === 'impostors';
 const rnd = (() => { let a = 20241124; return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })();
@@ -29,7 +36,7 @@ const smooth = (t) => t * t * (3 - 2 * t);
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 // ---------------------------------------------------------------- layout (metres)
-// The terminal (terminal2) is 170 m long and 44 m deep, centred on the origin: airside face z = -22, landside +22.
+// The terminal is 170 m long and about 44 m deep, centred on the origin: airside face z = -22, landside +22.
 const AIR_FACE = -23, LAND_FACE = 23;
 const L = {
   term: { len: 170 },
@@ -40,7 +47,7 @@ const L = {
   hold: -395 + 75,                                           // runway holding positions: 75 m from the centreline, 85 m from A
   kerb: { z0: LAND_FACE + 4, z1: LAND_FACE + 16 },
   road: { z: LAND_FACE + 44, w: 24 },
-  access: [{ x: 230 }, { x: -260 }],
+  access: [{ x: 230 }, { x: ROADS_NEW ? -283 : -260 }],   // (the newer layout: each opposite a gate road, a crossroads)
   cityRoad: { z: 420 },
   tower: { x: 245, z: -60, h: 60 },
   cargo: { x: 470, len: 150, h: 16, apron: [370, 570], link: ['C', 470] },
@@ -54,7 +61,7 @@ const YARD = { x0: 560, x1: 652, z0: 10 };                  // the cargo termina
 // roads branching north off the main road to each facility (the terminal loop and the school's car park are their own)
 L.branches = [
   { x: -283, w: 8, to: 'mro', label: 'MRO Hangars' },
-  { x: 245, w: 7, to: 'tower', label: 'ATC Tower' },
+  { x: ROADS_NEW ? 230 : 245, w: 7, to: 'tower', label: 'ATC Tower' },
   { x: 430, w: 9, to: 'cargo', label: 'Cargo Terminal' },
   { x: 520, w: 9, to: 'cargo', label: 'Cargo Terminal' },
 ];
@@ -71,8 +78,12 @@ L.acad.ramp = { x0: -196, x1: -88, z0: L.acad.back - 2, z1: -175, link: ['K', -1
 
 // ---------------------------------------------------------------- renderer, scene, camera
 const canvas = document.getElementById('webgl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+// (a light device, tier.js: no multisampling, drawn at one pixel per CSS pixel, no texture over 1024 px: three.js
+// scales anything bigger down as it uploads it)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !LOW_MEM, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+const pixelRatio = () => Math.min(devicePixelRatio || 1, LOW_MEM ? 1 : 1.5);
+renderer.setPixelRatio(pixelRatio());
+if (LOW_MEM) renderer.capabilities.maxTextureSize = Math.min(renderer.capabilities.maxTextureSize, 1024);
 // (three.js checks every shader's link status as it compiles: that waits on the GPU for each one, which undoes parallel
 // compiling and slows the load; and its validation misreports the bloom's shaders. Kept for ?debug only.)
 renderer.debug.checkShaderErrors = DEBUG;
@@ -113,7 +124,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffb672, 5.2);
 const SUN_DIR = new THREE.Vector3(-0.9, 0.37, 0.12).normalize(); // late afternoon in the west, about 22 degrees up: long shadows that still leave the streets between them in sun (at 12 degrees a dense town was all in shadow, and read flat)
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);   // (redrawn every second frame: see frame())
+sun.shadow.mapSize.setScalar(texCap(2048));   // (redrawn every second frame: see frame())
 renderer.shadowMap.autoUpdate = false;
 sun.shadow.bias = -0.00025;
 sun.shadow.normalBias = 0.6;
@@ -703,7 +714,7 @@ Object.assign(VEH, SAND_VEH);
 // The town is built only from the Sand3D buildings (24-31); the older models stay on disk but aren't loaded
 const TOWN_TYPES = ['building24', 'building25', 'building26', 'building27', 'building28', 'building29', 'building30', 'building31'];
 const TOWN_MODELS = TOWN_TYPES;
-const NAMES = ['sidewalk', 'sand_bench', 'terminal2', 'pickup', 'atc', 'hangar', 'b738', 'pushback', 'cargo', 'vor', ...(BAKE_IMPOSTORS ? TOWN_MODELS : [])];
+const NAMES = ['sidewalk', 'sand_bench', ...(TERMINAL_NEW ? [] : ['terminal2']), 'pickup', 'atc', 'hangar', 'b738', 'pushback', 'cargo', 'vor', ...(BAKE_IMPOSTORS ? TOWN_MODELS : [])];
 const LATER_NAMES = [...(BAKE_IMPOSTORS ? [] : TOWN_MODELS), 'container', 'container2', 'container3', 'forklift', 'bus', 'c180', 'fueltruck', 'cateringtruck', 'stairtruck', 'ramp_worker', 'vlj',
   'radarbottom', 'radartop', 'firestation', 'fuel', 'generator', ...Object.keys(VEH), ...Object.keys(VEH).filter((k) => !SAND_VEH[k]).map((k) => k + '_lod')];
 /** jobs for after the hand-over: each (P) => void, P a painter of its own */
@@ -843,14 +854,28 @@ Promise.all(NAMES.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) =>
 
 // ---- if the browser takes the GPU away (memory pressure, a driver reset) and doesn't give it back, reload once
 // rather than sit on a blank page
+// A lost GPU is nearly always memory running out: from then on the site loads light on this device (tier.js), and
+// the reload comes up light. (Back with the context, the textures whose pixels were let go of (releaseUploaded)
+// couldn't be uploaded again, so a restored context reloads too.)
+let glLost = false;
 renderer.domElement.addEventListener('webglcontextlost', () => {
+  glLost = true; markLowMemory();
   setTimeout(() => {
     if (!renderer.getContext().isContextLost() || sessionStorage.getItem('as360-gl-reload')) return;
     sessionStorage.setItem('as360-gl-reload', '1');
     location.reload();
   }, 4000);
 });
-renderer.domElement.addEventListener('webglcontextrestored', () => console.info('WebGL context restored'));
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  console.info('WebGL context restored');
+  if (!sessionStorage.getItem('as360-gl-reload')) { sessionStorage.setItem('as360-gl-reload', '1'); location.reload(); }
+});
+// Every texture's pixels, once on the GPU, let go of in the page's own memory (gpu.js releaseUploaded): after the
+// load, after the school's interior is up, and then now and then for whatever came since (the rooms, the traffic).
+// (only once both the airport and the school are built: while things are still being placed, their textures change)
+let releasedTex = 0, builtParts = 0;
+const releaseNow = () => { if (glLost) return; try { releasedTex += releaseUploaded(renderer, scene); } catch (e) { console.warn('release', e); } };
+const partBuilt = () => { if (++builtParts === 2) { releaseNow(); setInterval(releaseNow, 15000); } };
 addEventListener('load', () => setTimeout(() => sessionStorage.removeItem('as360-gl-reload'), 120000));
 
 // ---- the GPU's share of the load, done gently: nothing is drawn while the loading screen covers the page (drawing the
@@ -914,6 +939,7 @@ async function runLater() {
     await frameYield();
   }
   step('done');
+  partBuilt();
   const n0 = scene.children.length;
   P2.flush();
   if (DEBUG) console.log(`[load] the rest in ${((performance.now() - t0) / 1000).toFixed(1)} s after the hand-over (${later.length} jobs, ${scene.children.length - n0} paint meshes)`);
@@ -1047,7 +1073,7 @@ function holdBackInterior() {
   interiorHidden = true;
 }
 async function warmInterior() {
-  if (!academy) return;
+  if (!academy) { partBuilt(); return; }
   const t0 = performance.now(), roots = acadInterior();
   const shown = (r, f) => { const v = r.visible; r.visible = true; try { return f(); } finally { r.visible = v; } };
   // its shaders (most are the exterior's already), one part at a time
@@ -1063,6 +1089,7 @@ async function warmInterior() {
   await warmDraw(items, nextDrawn);
   // the furniture lit by its own room (academy.js captureProbes): a cube photograph of each baked room
   try { const n = await academy.captureProbes?.(scene, roots, nextDrawn); if (DEBUG) console.info('room probes:', n); } catch (e) { console.warn('room probes', e); }
+  partBuilt();
   if (DEBUG) (window.__loadLog ||= []).push(`  interior warm ${((performance.now() - t0) / 1000).toFixed(1)}s after the hand-over (${roots.length} parts, ${items.length} objects)`);
 }
 
@@ -1207,7 +1234,8 @@ async function build() {
   // ground: grass everywhere, drier grass on the airfield
   surface(40000, 40000, 0, 0, MAT.grass, -6, 6);          // far ground, below the terrain's deepest dips
 
-  LANDMARKS.push(place(fit(M('terminal2'), 'x', L.term.len), 0, 0));
+  if (TERMINAL_NEW) LANDMARKS.push(buildNewTerminal({ scene, AIR_FACE, maxAniso: MAX_ANISO, movers, traffic: TRAFFIC, standGse: STAND_GSE, acLen: AC_LEN }).body);
+  else LANDMARKS.push(place(fit(M('terminal2'), 'x', L.term.len), 0, 0));
 
   await stage(0.5, 'AIRFIELD');
   buildPavements();
@@ -1225,7 +1253,8 @@ async function build() {
     const gse = STAND_GSE[sx] = [];
     gse.push(place(fit(M('pushback'), 'y', 2.6), sx, noseZ + 4.5, 0));
     later.push(() => {
-      if (i !== 1) gse.push(place(fit(M('stairtruck'), 'y', 4.6), sx + 4.6, noseZ - 7, -0.35));
+      // (with the new terminal's jet bridges on the front doors, the stairs go to the rear door)
+      if (i !== 1) gse.push(place(fit(M('stairtruck'), 'y', 4.6), sx + 4.6, TERMINAL_NEW ? noseZ - 31 : noseZ - 7, -0.35));
       if (i !== 0) gse.push(place(fit(M('cateringtruck'), 'y', 4.2), sx - 5.5, noseZ - AC_LEN + 7, 0.2));   // (stand 21's comes and goes)
     });
   });
@@ -1720,7 +1749,7 @@ function vgds(x, z, { pole = false, h = 7 } = {}) {
   else g.add(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 1.2).translate(0, h, 0.6), frame));   // bracket off the wall
   g.add(new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.6, 0.45).translate(0, h, 0), frame));
   const c = document.createElement('canvas'); c.width = 230; c.height = 260;
-  const ctx = c.getContext('2d'), tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = MAX_ANISO;
+  const ctx = c.getContext('2d'), tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = MAX_ANISO; tex.userData.live = true;
   const face = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 2.4).rotateY(Math.PI).translate(0, h, -0.231),
     new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 1.4, roughness: 0.4 }));
   g.add(face);
@@ -1793,7 +1822,7 @@ function apronActivity(M) {
   // the catering truck works stand 21 and the stair truck stand 22 (the other stands keep theirs parked); the fuel
   // truck goes wherever is staying
   run(place(fit(M('cateringtruck'), 'y', 4.2, Math.PI / 2), 0, 0), (sx) => [sx - 5.5, noseZ - AC_LEN + 6], { dwell: 45, delay: 30, stands: [0], home: 168 });
-  run(place(fit(M('stairtruck'), 'y', 4.6, -Math.PI / 2), 0, 0), (sx) => [sx + 4.6, noseZ - 9], { dwell: 60, delay: 70, stands: [1], home: 150 });
+  run(place(fit(M('stairtruck'), 'y', 4.6, -Math.PI / 2), 0, 0), (sx) => [sx + 4.6, TERMINAL_NEW ? noseZ - 31 : noseZ - 9], { dwell: 60, delay: 70, stands: [1], home: 150 });
   run(place(fit(M('fueltruck'), 'x', 11, Math.PI / 2), 0, 0), (sx) => [sx - 17, noseZ - 26], { dwell: 70, delay: 120, stands: [0, 1, 2], home: 186, half: 1.3, r: 5.5 });
 
   // ---- baggage trains: tug + 4 carts, out from the hall at the terminal's east end, west along the corridor,
@@ -2735,16 +2764,17 @@ function buildLandside(M, P) {
   for (const s of [-1, 1]) {
     curveLine(P, main, s * 2.1);                                   // median-side edge line
     curveLine(P, main, s * 5.6, { dash: 3, gap: 4.5 });           // lane line
-    curveLine(P, main, s * 9.1, { w: 0.2 });                       // outer edge line, shoulder beyond
+    if (!ROADS_NEW) curveLine(P, main, s * 9.1, { w: 0.2 });       // outer edge line, shoulder beyond (roads_new.js breaks it at the mouths)
   }
+  const MO = roadMouths(L);
   // edge kerbs, open at every junction mouth and crossing: north side (offset +12 is north of a +x road)
   kerbAlong(main, 12, (x) => inRange(x, [[-136, -94], [94, 136], [ac0 - 66, ac0 - 36], ...BR.map((b) => [b.x - b.w / 2 - 9, b.x + b.w / 2 + 9])]));
-  kerbAlong(main, -12, (x) => inRange(x, [[-40, 8], ...L.access.map((a) => [a.x - 9, a.x + 9])]));
+  kerbAlong(main, -12, (x) => inRange(x, ROADS_NEW ? MO.south : [[-40, 8], ...L.access.map((a) => [a.x - 9, a.x + 9])]));
   // the central divider: a continuous concrete barrier of the New Jersey profile (a sloped foot, a near-vertical upper
   // face), painted in the black and yellow blocks of Indian road dividers, half a metre each, unbroken from junction to
   // junction and open only at the gaps. (It was the "Road Divider Indian Version" model laid segment after segment:
   // each segment's sloped ends left a notch between neighbours, so it read as a row of separate blocks.)
-  const gaps = [[-12, 12], [L.access[0].x - 12, L.access[0].x + 12], [L.access[1].x - 12, L.access[1].x + 12]].sort((a, b) => a[0] - b[0]);
+  const gaps = [[-12, 12], [L.access[0].x - 12, L.access[0].x + 12], [L.access[1].x - 12, L.access[1].x + 12], ...(ROADS_NEW ? medianCuts(L) : [])].sort((a, b) => a[0] - b[0]);
   const runs = [];   // [x0, x1]: the divider's stretches between the gaps
   let x = -2600;
   for (const [a, b] of [...gaps, [2600, 2600]]) { if (a > x) runs.push([x, a]); x = Math.max(x, b); }
@@ -2819,10 +2849,12 @@ function buildLandside(M, P) {
   // ---- access and city roads (two-lane, straight, marked)
   for (const a of L.access) {
     const c = line3([[a.x, rz + 12], [a.x, rz + 1400]]);
-    roadStrip(c, 14, MAT.highway, 0.031); curveLine(P, c, 0, { dash: 3, gap: 4.5 }); curveLine(P, c, 6.2); curveLine(P, c, -6.2);
+    roadStrip(c, 14, MAT.highway, 0.031);
+    if (!ROADS_NEW) { curveLine(P, c, 0, { dash: 3, gap: 4.5 }); curveLine(P, c, 6.2); curveLine(P, c, -6.2); }   // (roads_new.js: broken at the junctions)
   }
   const city = line3([[-2600, L.cityRoad.z], [2600, L.cityRoad.z]]);
-  roadStrip(city, 14, MAT.highway, 0.031); curveLine(P, city, 0, { dash: 3, gap: 4.5 }); curveLine(P, city, 6.2); curveLine(P, city, -6.2);
+  roadStrip(city, 14, MAT.highway, 0.031);
+  if (!ROADS_NEW) { curveLine(P, city, 0, { dash: 3, gap: 4.5 }); curveLine(P, city, 6.2); curveLine(P, city, -6.2); }
 
   later.push(() => {
   // ---- vehicles: full detail where you see them close (main road, kerb, the school), light LODs elsewhere
@@ -2849,8 +2881,9 @@ function buildLandside(M, P) {
     { a: [2400, rz + LANE.inner], b: [-2400, rz + LANE.inner], n: 52, v: 17, v0: '' },          // westbound
     { a: [2400, rz + LANE.outer], b: [-2400, rz + LANE.outer], n: 76, v: 13, v0: '' },
     ...L.access.flatMap((r) => [
-      { a: [r.x - 3.4, rz + 14], b: [r.x - 3.4, rz + 1400], n: 34, v: 11, rick: 0.3, v0: '_lod' },
-      { a: [r.x + 3.4, rz + 1400], b: [r.x + 3.4, rz + 14], n: 34, v: 11, rick: 0.3, v0: '_lod' },
+      // (India keeps left: southbound, away from the main road, on the east half; the earlier layout had them on the right)
+      { a: [r.x + (ROADS_NEW ? 3.4 : -3.4), rz + 14], b: [r.x + (ROADS_NEW ? 3.4 : -3.4), rz + 1400], n: 34, v: 11, rick: 0.3, v0: '_lod' },
+      { a: [r.x - (ROADS_NEW ? 3.4 : -3.4), rz + 1400], b: [r.x - (ROADS_NEW ? 3.4 : -3.4), rz + 14], n: 34, v: 11, rick: 0.3, v0: '_lod' },
     ]),
     { a: [-2400, L.cityRoad.z - 3.4], b: [2400, L.cityRoad.z - 3.4], n: 44, v: 10, rick: 0.4, v0: '_lod' },
     { a: [2400, L.cityRoad.z + 3.4], b: [-2400, L.cityRoad.z + 3.4], n: 44, v: 10, rick: 0.4, v0: '_lod' },
@@ -2935,9 +2968,10 @@ function buildLandside(M, P) {
 
   // trees: verges of the main road (clear of the school's frontage and the loop), car park islands, access roads
   const clear = (x2) => Math.abs(x2 - ac.x + 20) > 50 && !(x2 > -135 && x2 < 135);
+  const offMouth = (x2, rs) => !ROADS_NEW || (!inRange(x2, rs) && Math.abs(x2 - FOB_X) > 6);   // (not on a road's mouth, or the footbridge)
   for (let x2 = -2400; x2 <= 2400; x2 += 14 + rnd() * 10) {
-    if (clear(x2) && !(x2 > YARD.x0 - 12 && x2 < YARD.x1 + 6)) tree(x2, rz - L.road.w / 2 - 5);   // (not in the container yard)
-    tree(x2 + 7, rz + L.road.w / 2 + 5);
+    if (clear(x2) && !(x2 > YARD.x0 - 12 && x2 < YARD.x1 + 6) && offMouth(x2, MO.north)) tree(x2, rz - L.road.w / 2 - 5);   // (not in the container yard)
+    if (offMouth(x2 + 7, MO.south)) tree(x2 + 7, rz + L.road.w / 2 + 5);
   }
   for (let x2 = pk.x0 + 4; x2 <= pk.x1; x2 += 10) if (Math.abs(x2) > pk.gap + 4) { tree(x2, pk.z0 - 4, false); tree(x2, pk.z1 + 4, false); }
   for (let z = pk.z0; z <= pk.z1; z += 10) { tree(pk.x0 - 5, z, false); tree(pk.x1 + 5, z, false); }
@@ -2950,6 +2984,7 @@ function buildLandside(M, P) {
   for (let z = L.rwy.z - 200; z < rz; z += 10 + rnd() * 8) { tree(-1700 - rnd() * 40, z, false); tree(1700 + rnd() * 40, z, false); }
   facilityRoads(M, P);
   roadSigns();
+  if (ROADS_NEW) buildRoadsNew({ scene, P, L, LANE, movers, pavement, kerbAlong, line3, tree, roadMat: MAT.highway, maxAniso: MAX_ANISO });
   flushKerbs();
 }
 
@@ -3635,7 +3670,7 @@ ScrollTrigger.create({
 const dbg = document.getElementById('debug');
 if (DEBUG) {
   dbg.hidden = false;
-  window.__dbg = { traffic: TRAFFIC,
+  window.__dbg = { lowMem: LOW_MEM, released: () => releasedTex, traffic: TRAFFIC,
     scene, camera, renderer, L, enterRoom, get academy() { return academy; },
     view(p, t) { mode = 'moving'; roomCam.pos.set(...p); roomCam.look.set(...t); }, // park the camera anywhere
     walk() { mode = 'walk'; },
@@ -3754,10 +3789,17 @@ function frame() {
 }
 renderer.setAnimationLoop(frame);
 
-addEventListener('resize', () => {
+// (the screen's pixel density is read again on every resize, and whenever it changes without one (the window moved to
+// another screen, the browser zoomed): read once at the start, a page opened in a hidden or 100% window stayed blurry)
+function fitCanvas() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(pixelRatio());
   renderer.setSize(innerWidth, innerHeight);
   BLOOM.setSize(innerWidth, innerHeight);
-  ScrollTrigger.refresh();
-});
+}
+addEventListener('resize', () => { fitCanvas(); ScrollTrigger.refresh(); });
+(function watchDensity() {
+  const mq = matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`);
+  mq.addEventListener('change', () => { fitCanvas(); watchDensity(); }, { once: true });
+})();
