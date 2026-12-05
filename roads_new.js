@@ -173,6 +173,8 @@ export function buildRoadsNew(o) {
 
   // ---- the car park: a turning circle at the end of its road, an entry booth with barriers
   const pk = L.park, cc = [0, pk.z1 + 7], Rc = 9;
+  // (between the two lots the road runs as their shared aisle: surfaced across to both, so the lots open off it)
+  pavement([[-pk.gap, pk.z0], [pk.gap, pk.z0], [pk.gap, pk.z1], [-pk.gap, pk.z1]], o.parkMat ?? roadMat, 0.0325, 12);
   const circle = (r, n = 40) => Array.from({ length: n }, (_, i) => [cc[0] + Math.cos(i / n * Math.PI * 2) * r, cc[1] + Math.sin(i / n * Math.PI * 2) * r]);
   pavement(circle(Rc), roadMat, 0.0335, 10);
   kerbAlong(line3([...circle(Rc + 0.3, 48), circle(Rc + 0.3, 48)[0]]), 0, (x, z) => z < cc[1] - 5 && Math.abs(x) < 5);
@@ -239,6 +241,8 @@ export function buildRoadsNew(o) {
     gl.position.set(fx, (deckY + 1.6) / 2 + 0.6, zt + toRoad * 2.62); gl.rotation.y = toRoad > 0 ? 0 : Math.PI; fob.add(gl);
     fob.add(new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.3, 5.6).translate(fx, deckY + 3.55, zt), steel));
   }
+  // a footpath from the south tower's door to the car park
+  pavement([[fx - 1.3, z1 + 5], [fx + 1.3, z1 + 5], [fx + 1.3, L.park.z0 + 0.5], [fx - 1.3, L.park.z0 + 0.5]], conc, 0.036, 3);
   // piers in the median and on each verge
   for (const zp of [rz, edgeN - 1.5, edgeS + 1.5]) fob.add(new THREE.Mesh(new THREE.BoxGeometry(0.7, deckY, 0.7).translate(fx, deckY / 2, zp), conc));
 }

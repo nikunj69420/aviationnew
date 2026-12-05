@@ -12,6 +12,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { townAt, TOWN_BOUNDS } from './town.js';
 import { facadeFinish } from './facade.js';
 import { BitmapTextureLoader } from './bitmaps.js';
+import { LOW_MEM } from './tier.js';
+
+// ?town=old: the roofs as they were (only water tanks); by default every roof has what Indian roofs have (roofKit)
+const TOWN_NEW = new URLSearchParams(location.search).get('town') !== 'old';
 
 export const CITY_CONFIG = {
   block: 130,            // street spacing (m) before warping
@@ -29,7 +33,8 @@ export const CITY_CONFIG = {
   bakeSize: 768,         // impostor texture width (px)
   nearRadius: 140,       // within this of the camera's path a building is its real model, not its impostor (m)
   nearMax: 28,           // at most this many of one model,
-  realMax: 20,           // and of all of them, the nearest this many (the models are 50k to 180k triangles each)
+  realMax: LOW_MEM ? 20 : 34,   // and of all of them, the nearest this many (the models are 50k to 180k triangles
+                         // each; 34: with the roadside rows packed, 20 left boxes the camera passes close by)
 };
 
 /** Photograph a fitted model (base on y = 0, centred) from +x, -x, +y, +z, -z into five textures. */
@@ -415,11 +420,17 @@ export function buildCity(o) {
    *  never past 1.25x the real size), so neighbours of the same model don't match; the height stays near the real one */
   // ---- a mid-sized town, not a metro: dense only where the town is busy (o.busy: the main road's corridor, round the
   // school, the first few hundred metres south of the road); further out, more and more lots are left as gardens and
-  // yards with trees, and the buildings stay low; towers only in the town's two clusters (o.towers)
+  // yards with trees, and the buildings stay low; towers only in the town's two clusters (o.towers).
+  // Except in the part the opening view looks at (o.inView): there it's built up the way Indian towns are, plot after
+  // plot, wall to wall, the odd garden between (thinned out as elsewhere it read as scattered blocks). Only there:
+  // every building is more to load and draw, and nobody sees the rest from close.
   const busy = (x, z) => (o.busy ? o.busy(x, z) : 1);
-  const keep = (x, z) => 0.38 + 0.62 * busy(x, z);
+  const dense = (x, z) => !!o.inView?.(x, z);
+  const keep = (x, z) => (dense(x, z) ? 0.8 + 0.2 * busy(x, z) : 0.38 + 0.62 * busy(x, z));
+  // how likely a plot is built on, from the town's density map (town.js); in view, full well before the map's own 1
+  const built = (d, x, z) => (dense(x, z) ? Math.min(1, d * 1.8) : d * 1.15);
   // (round the ground school only low-rise, up to four storeys: o.quiet; towers only in the two clusters)
-  const maxH = (x, z) => (o.quiet?.(x, z) ? 15 : o.towers?.(x, z) ? Infinity : busy(x, z) > 0.65 ? 42 : busy(x, z) > 0.3 ? 24 : 18);
+  const maxH = (x, z) => (o.quiet?.(x, z) ? (TOWN_NEW ? 22 : 15) : o.towers?.(x, z) ? Infinity : busy(x, z) > 0.65 ? 42 : busy(x, z) > 0.3 ? 24 : 18);
   const poolFor = (x, z, base) => { const m = maxH(x, z), p = base.filter((q) => q[1] <= m); return p.length ? p : base.filter((q) => q[1] <= 18); };
   /** a lot left open: a garden, lawn and a few trees; never bare ground (from the air that read as a dark empty
    *  patch) and never a bare paved yard (next to a neighbour's boundary wall it read as a plot whose building was
@@ -595,7 +606,7 @@ export function buildCity(o) {
       if (used.has(i + ',' + j)) continue;
       const [x, z] = warp(bx + C.street / 2 + 3 + sub * (i + 0.5), bz + C.street / 2 + 3 + sub * (j + 0.5));
       const dp = townAt(x, z);
-      if (rnd() > dp * 1.15) { if (dp > 0.04 && rnd() < 0.3) o.tree(x, z, rnd() < 0.3); continue; }   // the fringe: gaps, a tree
+      if (rnd() > built(dp, x, z)) { if (dp > 0.04 && rnd() < 0.3) o.tree(x, z, rnd() < 0.3); continue; }   // the fringe: gaps, a tree
       if (rnd() > keep(x, z) && !blocked(x, z, 16)) { garden(x, z, yaw, sub + 1.2); continue; }        // away from the busy part: open lots
       if (blocked(x, z, 3) || nearAvenue(x, z, 12)) continue;                       // on a road: nothing
       if (blocked(x, z, 16) || nearAvenue(x, z, 22)) {                               // tight: shops, or a small lot
@@ -698,10 +709,10 @@ export function buildCity(o) {
       const room = [24, 17].find(fits);
       if (!room) continue;
       // the quieter parts: most of these lots get a small house (one to four storeys), the rest a garden
-      if (rnd() > dp * 1.1 * keep(x, z) * keep(x, z)) {
+      if (rnd() > (dense(x, z) ? built(dp, x, z) : dp * 1.1 * keep(x, z)) * keep(x, z)) {
         const [cx0, cz0] = warp(x, z), [ax0, az0] = warp(x + 10, z), rd0 = inMap(x, z) ? nearRoad(x, z, 90) : null;
         const yaw0 = grid(rd0 ? Math.atan2(-rd0.uz, rd0.ux) : Math.atan2(-(az0 - cz0), ax0 - cx0));
-        if (rnd() < 0.65) {
+        if (rnd() < (dense(x, z) ? 0.9 : 0.65)) {
           const t = pick(TYPES.filter((q) => q[1] <= Math.min(14, maxH(x, z)))), byaw = yaw0;
           fill(t, x, z, byaw, room - 2.5);
           compound(x, z, yaw0, room + 1.2, (byaw - yaw0) / (Math.PI / 2));
@@ -741,7 +752,7 @@ export function buildCity(o) {
     for (const f of feet) {
       if (blocked(f.x, f.z, 2) || f.w > 140 || f.d > 140) continue;
       const df = townAt(f.x, f.z);
-      if (rnd() > df * 1.1 * keep(f.x, f.z)) continue;
+      if (rnd() > (dense(f.x, f.z) ? built(df, f.x, f.z) : df * 1.1) * keep(f.x, f.z)) continue;
       // OSM heights here are mostly guessed from storeys (and often missing): a floor of 3.3 m, no lower than 2 floors;
       // towards the town's edge, no more than four
       const h = Math.min(df < 0.6 ? 13.2 : 99, maxH(f.x, f.z), Math.max(6.6, f.h));
@@ -772,7 +783,7 @@ export function buildCity(o) {
       const x = gx, z = gz;   // (an even grid: plots in rows)
       if (!inMap(x, z) || blocked(x, z, 6)) continue;
       const dp = townAt(x, z);
-      if (rnd() > dp * 1.15) continue;
+      if (rnd() > built(dp, x, z)) continue;
       const openLot = rnd() > keep(x, z);
       const rd = nearRoad(x, z, 120);
       if (!rd) continue;                                   // too far from any street: open land (the generated city covers the gaps)
@@ -1043,6 +1054,84 @@ export function buildCity(o) {
     o.scene.add(tm);
     tankMesh = tm;
   }
+  // ---- the rest of a roof (TOWN_NEW): bare boxes read as toy blocks from above, where the camera mostly is. An Indian
+  //      roof has a parapet round it, a stair cabin (the mumty) with the tanks often up on it, AC units along the
+  //      parapet, on some a frame of solar panels tilted to the south. Instanced, a mesh a kind; a building drawn as
+  //      its real model (or cleared from the camera's path) has them taken away with its tanks (hideKit).
+  const kitOf = new Map();   // 'type:index' -> [[mesh, instance]...]
+  const hideKit = (key) => {
+    const list = kitOf.get(key); if (!list) return;
+    mtx.makeScale(0, 0, 0);
+    for (const [m, j] of list) { m.setMatrixAt(j, mtx); m.instanceMatrix.needsUpdate = true; }
+  };
+  if (TOWN_NEW) {
+    const K = { parapet: [], coping: [], cabin: [], cabTank: [], ac: [], solar: [] };
+    const add = (kind, key, x, y, z, yaw, sx, sy, sz, col, pitch = 0) => K[kind].push([key, x, y, z, yaw, sx, sy, sz, col, pitch]);
+    const grey = new THREE.Color(0xc9ccce), blue = new THREE.Color(0x1d2b45), white = new THREE.Color(0xe9e6df);
+    for (const [t, { items, tints }] of Object.entries(imps)) {
+      const b = bake[t], base = b.avg ?? new THREE.Color(0.7, 0.68, 0.64);
+      items.forEach(([x, z, yaw, sx, sy, sz], i) => {
+        const key = t + ':' + i, W = b.size.x * sx, D = b.size.z * sz, H = b.size.y * sy, c = Math.cos(yaw), s1 = Math.sin(yaw);
+        if (W < 6 || D < 6) return;
+        const at = (u, v) => [x + u * c + v * s1, z - u * s1 + v * c];
+        const wall = base.clone().multiply(tints[i]).multiplyScalar(1.04);
+        // the parapet (0.9 m, flush with the walls) and its paler coping
+        const th = 0.22, ph = 0.9;
+        for (const [u, v, w, d] of [[0, D / 2 - th / 2, W, th], [0, -D / 2 + th / 2, W, th], [W / 2 - th / 2, 0, th, D - 2 * th], [-W / 2 + th / 2, 0, th, D - 2 * th]]) {
+          const [px, pz] = at(u, v);
+          add('parapet', key, px, H, pz, yaw, w, ph, d, wall);
+          add('coping', key, px, H + ph, pz, yaw, w + 0.06, 0.07, d + 0.06, white);
+        }
+        // the stair cabin, in a corner, on anything over two storeys; the tanks on its roof, half the time
+        if (H > 7 && rnd() < 0.75) {
+          const cw = 3.0 + rnd() * 0.8, cd = 3.4 + rnd() * 0.8, ch = 2.6, su = rnd() < 0.5 ? -1 : 1, sv = rnd() < 0.5 ? -1 : 1;
+          const cu = su * (W / 2 - cw / 2 - 0.9), cv = sv * (D / 2 - cd / 2 - 0.9), [cx, cz] = at(cu, cv);
+          add('cabin', key, cx, H, cz, yaw, cw, ch, cd, wall.clone().multiplyScalar(0.96));
+          if (rnd() < 0.5) for (let k = 1 + (rnd() < 0.5); k > 0; k--) { const [tx, tz] = at(cu + (k - 1.5) * 1.3, cv); add('cabTank', key, tx, H + ch, tz, 0, 0.75, 0.75, 0.75, rnd() < 0.85 ? new THREE.Color(0.07, 0.075, 0.08) : new THREE.Color(0.85, 0.85, 0.82)); }
+        }
+        // AC units along the parapet
+        for (let k = (rnd() * 4) | 0; k > 0; k--) {
+          const side = (rnd() * 4) | 0, f = rnd() - 0.5;
+          const [u, v, r2] = side === 0 ? [f * (W - 3), D / 2 - 0.65, 0] : side === 1 ? [f * (W - 3), -D / 2 + 0.65, 0] : side === 2 ? [W / 2 - 0.65, f * (D - 3), Math.PI / 2] : [-W / 2 + 0.65, f * (D - 3), Math.PI / 2];
+          const [ax, az] = at(u, v);
+          add('ac', key, ax, H, az, yaw + r2, 0.95, 0.65, 0.38, grey);
+        }
+        // solar panels on some of the bigger roofs, in rows tilted to the south (+z), squared to the building
+        if (W > 11 && D > 11 && rnd() < 0.24) {
+          const q4 = Math.PI / 2, th2 = yaw - Math.round(yaw / q4) * q4;   // (the building's axis nearest the south)
+          const nu = Math.max(1, Math.floor((W - 5) / 1.15)) | 0, nv = Math.max(1, Math.floor((D - 6) / 2.6)) | 0;
+          for (let a2 = 0; a2 < Math.min(nu, 10); a2++) for (let b2 = 0; b2 < Math.min(nv, 3); b2++) {
+            const [qx, qz] = at((a2 - (Math.min(nu, 10) - 1) / 2) * 1.15, (b2 - (Math.min(nv, 3) - 1) / 2) * 2.6);
+            add('solar', key, qx, H + 0.55, qz, th2, 1.05, 0.05, 1.7, blue, 0.32);
+          }
+        }
+      });
+    }
+    const GEO = {
+      parapet: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), coping: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+      cabin: mergeGeometries([new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), new THREE.BoxGeometry(1.08, 0.06, 1.08).translate(0, 1.03, 0)]),
+      cabTank: mergeGeometries([new THREE.CylinderGeometry(0.62, 0.66, 1.25, 10).translate(0, 1.05, 0), new THREE.BoxGeometry(1.5, 0.42, 1.5).translate(0, 0.21, 0)]),
+      ac: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), solar: new THREE.BoxGeometry(1, 1, 1),
+    };
+    const MATS = {
+      parapet: boxPhoto('acg_render', 3), coping: new THREE.MeshStandardMaterial({ roughness: 0.85 }),
+      cabin: boxPhoto('acg_render', 3), cabTank: new THREE.MeshStandardMaterial({ roughness: 0.55 }),
+      ac: new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0.3 }), solar: new THREE.MeshStandardMaterial({ roughness: 0.25, metalness: 0.6, envMapIntensity: 1.3 }),
+    };
+    const eu = new THREE.Euler(0, 0, 0, 'YXZ');
+    for (const [kind, list] of Object.entries(K)) {
+      if (!list.length) continue;
+      const m = new THREE.InstancedMesh(GEO[kind], MATS[kind], list.length);
+      list.forEach(([key, x, y, z, yaw, sx, sy, sz, col, pitch], j) => {
+        m.setMatrixAt(j, mtx.compose(p.set(x, y, z), q.setFromEuler(eu.set(pitch, yaw, 0)), s3.set(sx, sy, sz)));
+        m.setColorAt(j, col);
+        if (!kitOf.has(key)) kitOf.set(key, []);
+        kitOf.get(key).push([m, j]);
+      });
+      m.castShadow = kind === 'cabin' || kind === 'parapet'; m.receiveShadow = true; m.frustumCulled = false;
+      o.scene.add(m);
+    }
+  }
   /** Which buildings are drawn as their real models: the ones nearest the camera's path, chosen once (main.js passes
    *  points along the scroll's camera path) and never changed after, so no building ever changes shape as the camera
    *  moves (swapping by the camera's distance made them pop between box and model mid-flight). Their roof tanks go:
@@ -1051,6 +1140,7 @@ export function buildCity(o) {
    *  taken out, with its roof tanks. Done once, with the scroll's whole path, before fixReal. */
   const gone = {};
   const hideTanks = (t, i) => {
+    hideKit(t + ':' + i);
     const di = decalOf.get(t + ':' + i);
     if (di !== undefined && decalMesh) { mtx.makeScale(0, 0, 0); decalMesh.setMatrixAt(di, mtx); decalMesh.instanceMatrix.needsUpdate = true; }
     const tk = tankOf.get(t + ':' + i);
@@ -1061,7 +1151,7 @@ export function buildCity(o) {
   };
   function clearPath(points) {
     let n = 0;
-    const lots = [];   // what's left where a building was taken out: [x, z, yaw, w, d, how high the camera passes]
+    const lots = clearPath.lots = [];   // what's left where a building was taken out: [x, z, yaw, w, d, how high the camera passes]
     for (const [t, rec] of Object.entries(imps)) {
       const b = bake[t];
       rec.items.forEach(([x, z, yaw, sx, sy, sz], i) => {
@@ -1070,7 +1160,7 @@ export function buildCity(o) {
         for (const pt of points) {
           if ((pt.x - x) ** 2 + (pt.z - z) ** 2 < r * r) { lowY = Math.min(lowY, pt.y); if (pt.y < top) hit = true; }
         }
-        if (hit) { (gone[t] ??= new Set()).add(i); hideTanks(t, i); n++; lots.push([x, z, yaw, b.size.x * sx + 4, b.size.z * sz + 4, lowY]); }
+        if (hit) { (gone[t] ??= new Set()).add(i); hideTanks(t, i); n++; lots.push([x, z, yaw, b.size.x * sx + 4, b.size.z * sz + 4, lowY, t, +(b.size.y * sy).toFixed(1)]); }
       });
     }
     // the lots left behind were bare paving, and the opening view looks straight down on them: each becomes a small
@@ -1079,16 +1169,41 @@ export function buildCity(o) {
       clearPlots(lots.map(([x, z, yaw, w, d]) => [x, z, yaw, w / 2 + 4, d / 2 + 4]));   // (its wall and cars go with it)
       // (always a lawn, the same green as the town's gardens, over the whole plot: a paved square there read as a plot
       // whose building was missing). The plot's own ground is recoloured; a building that had no plot gets a lawn laid.
-      const green = (c2) => c2.setRGB(0.3 + rnd() * 0.05, 0.42 + rnd() * 0.05, 0.22), loose = [], col2 = new THREE.Color();
+      const green = (c2) => c2.setRGB(0.27, 0.38, 0.19), loose = [], col2 = new THREE.Color();
       for (const lt of lots) {
         const i = pads.findIndex(([px, pz]) => Math.hypot(px - lt[0], pz - lt[1]) < 4);
-        if (i >= 0 && padMesh) { pads[i][4] = true; padMesh.setColorAt(i, green(col2)); } else loose.push(lt);
+        if (i >= 0 && padMesh) { pads[i][4] = true; padMesh.setColorAt(i, green(col2)); lt[2] = pads[i][2]; lt[3] = lt[4] = pads[i][3]; } else loose.push(lt);   // (the garden fills the whole plot)
       }
       if (padMesh?.instanceColor) padMesh.instanceColor.needsUpdate = true;
       if (loose.length && padMesh) {
         const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), padMesh.material, loose.length);
         loose.forEach(([x, z, yaw, w, d], k) => { m.setMatrixAt(k, mtx.compose(p.set(x, 0.032, z), q.setFromEuler(e.set(0, yaw, 0)), s3.set(w, 1, d))); m.setColorAt(k, green(col2)); });
         m.receiveShadow = true; m.frustumCulled = false; o.scene.add(m);
+      }
+      // where the camera passes too low for trees, the lot is a little garden instead of a bare lawn: a clipped hedge
+      // round it (gaps in the middle of each side) and paved paths crossing it
+      const low = lots.filter((lt) => lt[5] - 14 < 0);
+      if (low.length) {
+        const hedges = [], paths = [];
+        for (const [x, z, yaw, w, d] of low) {
+          const c = Math.cos(yaw), s1 = Math.sin(yaw), at = (u, v) => [x + u * c + v * s1, z - u * s1 + v * c];
+          const hw = w / 2 - 0.8, hd = d / 2 - 0.8, gap = 1.6;
+          for (const sg of [-1, 1]) {
+            for (const half of [-1, 1]) {
+              const lu = (hw - gap) / 2, cu = half * (gap + lu);   // a run along u (on the v = ±hd side), either side of the gap
+              hedges.push([...at(cu, sg * hd), yaw, lu * 2, 0.9]);
+              const lv = (hd - gap) / 2, cv = half * (gap + lv);   // and along v (on the u = ±hw side)
+              hedges.push([...at(sg * hw, cv), yaw, 0.9, lv * 2]);
+            }
+          }
+          paths.push([x, z, yaw, w - 1.6, 2.4], [x, z, yaw, 2.4, d - 1.6]);
+        }
+        const hm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1.1, 1).translate(0, 0.55, 0), new THREE.MeshStandardMaterial({ color: 0x3f5c2c, roughness: 0.95 }), hedges.length);
+        hedges.forEach(([x, z, yaw, a, b2], k) => hm.setMatrixAt(k, mtx.compose(p.set(x, 0.03, z), q.setFromEuler(e.set(0, yaw, 0)), s3.set(Math.max(0.1, a), 1, Math.max(0.1, b2)))));
+        const pm = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xb8b0a2, roughness: 0.95 }), paths.length);
+        paths.forEach(([x, z, yaw, a, b2], k) => pm.setMatrixAt(k, mtx.compose(p.set(x, 0.045, z), q.setFromEuler(e.set(0, yaw, 0)), s3.set(a, 1, b2))));
+        for (const m of [hm, pm]) { m.receiveShadow = true; m.frustumCulled = false; o.scene.add(m); }
+        hm.castShadow = true;
       }
       const kinds = lots.map(() => true);
       lots.forEach(([x, z, yaw, w, d, lowY], k) => {
@@ -1132,6 +1247,7 @@ export function buildCity(o) {
           r++; n++;
           const tk = tankOf.get(t + ':' + i);
           if (tk && tankMesh) { mtx.makeScale(0, 0, 0); for (let j = tk[0]; j < tk[0] + tk[1]; j++) tankMesh.setMatrixAt(j, mtx); }
+          hideKit(t + ':' + i);
         } else { rec.m.setMatrixAt(k, mtx); rec.m.setColorAt(k, rec.tints[i]); k++; }
       });
       rec.m.count = k; rec.m.instanceMatrix.needsUpdate = true; rec.m.instanceColor.needsUpdate = true;

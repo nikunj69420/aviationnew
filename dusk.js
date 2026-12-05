@@ -147,7 +147,59 @@ export function buildLamps({ scene, streets, ok }) {
   const halo = new THREE.Points(geo, hmat);
   halo.frustumCulled = false; halo.renderOrder = 2;
   scene.add(halo);
-  return { count: at.length, setOn(u) { uOn.value = u; } };
+  // and the pool each lamp throws on the street below (warm, faint against the late sun)
+  const pools = lightPools(scene, at.map((a, i) => ({ x: pos[i * 3], z: pos[i * 3 + 2], w: 15, d: 15, on: a })), { color: [0.34, 0.22, 0.1], uOn });
+  return { count: at.length, pools, setOn(u) { uOn.value = u; } };
+}
+
+let _poolTex = null;
+function poolTexture() {
+  if (_poolTex) return _poolTex;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,0.55)'); r.addColorStop(0.7, 'rgba(255,255,255,0.14)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+  return (_poolTex = new THREE.CanvasTexture(c));
+}
+/** Pools of light on the ground: one additive quad each, all in one draw. `list`: { x, z, w, d, yaw?, y?, on? }
+ *  (`on`: where in the uOn ramp this one switches on). Returns the mesh. */
+export function lightPools(scene, list, { color = [0.6, 0.45, 0.25], uOn = { value: 1 }, y = 0.12 } = {}) {
+  if (!list.length) return null;
+  const pos = [], uv = [], on = [], idx = [];
+  list.forEach((p, i) => {
+    const c = Math.cos(p.yaw ?? 0), s = Math.sin(p.yaw ?? 0), py = p.y ?? y;
+    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+      const lx = (u - 0.5) * p.w, lz = (v - 0.5) * p.d;
+      pos.push(p.x + lx * c + lz * s, py, p.z - lx * s + lz * c); uv.push(u, v); on.push(p.on ?? 0);
+    }
+    const b = i * 4; idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('aOn', new THREE.Float32BufferAttribute(on, 1));
+  geo.setIndex(idx);
+  const mat = new THREE.MeshBasicMaterial({ map: poolTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  mat.color.setRGB(...color);
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uOn = uOn;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+attribute float aOn;
+varying float vOn;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vOn = aOn;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform float uOn;
+varying float vOn;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  diffuseColor.rgb *= smoothstep(vOn, vOn + 0.05, uOn);`);
+  };
+  mat.customProgramCacheKey = () => 'light-pools';
+  const m = new THREE.Mesh(geo, mat);
+  m.renderOrder = 1; m.frustumCulled = false;
+  scene.add(m);
+  return m;
 }
 
 /** soft cloud wisps: a few the descent passes through, more far off over the town; they fade out up close */

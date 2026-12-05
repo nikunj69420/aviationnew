@@ -135,7 +135,7 @@ const GLSL_NOISE = /* glsl */ `
     return mix(c1, c2, 0.42);
   }`;
 
-function terrainMaterial(loader, maxAniso) {
+function terrainMaterial(loader, maxAniso, mow) {
   const C = TERRAIN_CONFIG.textures;
   const G = loadSet(loader, C.green, maxAniso), D = loadSet(loader, C.dry, maxAniso), S = loadSet(loader, C.soil, maxAniso);
   const m = matte(new THREE.MeshStandardMaterial({ map: G.diff, normalMap: G.nor, roughnessMap: G.rough, roughness: 1 }), 0.15);   // (grass and soil: matte, gpu.js)
@@ -146,6 +146,8 @@ function terrainMaterial(loader, maxAniso) {
     uScaleNear: { value: C.scaleNear }, uScaleFar: { value: C.scaleFar }, uBlend: { value: C.blendScale },
     uDry: { value: C.dryAmount }, uSoil: { value: C.soilAmount }, uSoilDips: { value: C.soilInDips }, uSoilEdges: { value: C.soilAtEdges },
     uHeight: { value: TERRAIN_CONFIG.height },
+    // mown grass (optional): a box [x0, x1, z0, z1] cut in stripes along x, and a short-cut strip either side of z = rwyZ
+    uMow: { value: new THREE.Vector4(...(mow?.box ?? [0, 0, 0, 0])) }, uMowStrip: { value: new THREE.Vector2(mow?.stripZ ?? 0, mow?.stripHalf ?? 0) },
     uTintG: { value: new THREE.Color(C.tintGreen) }, uTintD: { value: new THREE.Color(C.tintDry) }, uTintS: { value: new THREE.Color(C.tintSoil) },
   };
   m.userData.uniforms = U;
@@ -159,6 +161,7 @@ function terrainMaterial(loader, maxAniso) {
         uniform sampler2D tGreen, tDry, tSoil, nGreen, nDry, nSoil, rGreen, rDry, rSoil;
         uniform float uScaleNear, uScaleFar, uBlend, uDry, uSoil, uSoilDips, uSoilEdges, uHeight;
         uniform vec3 uTintG, uTintD, uTintS;
+        uniform vec4 uMow; uniform vec2 uMowStrip;
         varying float vEdge; varying vec3 vTW;
         ${GLSL_NOISE}
         vec3 tW; // weights: green, dry, soil
@@ -174,6 +177,21 @@ function terrainMaterial(loader, maxAniso) {
         }`)
       .replace('#include <map_fragment>', `tWeights();
         vec3 tCol = tSample(tGreen, vTW.xz).rgb * uTintG * tW.x + tSample(tDry, vTW.xz).rgb * uTintD * tW.y + tSample(tSoil, vTW.xz).rgb * uTintS * tW.z;
+        {
+          // the mowers' passes: soft light and dark bands along the runway, fading out where they'd shimmer
+          vec2 mp = vTW.xz;
+          float inMow = smoothstep(0.0, 30.0, min(min(mp.x - uMow.x, uMow.y - mp.x), min(mp.y - uMow.z, uMow.w - mp.y)));
+          float wav = mp.y + tNoise(mp * 0.004) * 6.0;
+          float band = smoothstep(-0.3, 0.3, sin(wav * 3.14159 / 8.5)) * 2.0 - 1.0;
+          band *= 1.0 - smoothstep(0.12, 0.5, fwidth(wav) / 8.5);
+          float grassy = tW.x + tW.y * 0.6;
+          tCol *= 1.0 + band * inMow * grassy * vec3(0.1, 0.095, 0.04);
+          // the runway strip: kept short, so a little paler and more even, with fewer dry patches
+          float strip = inMow * (1.0 - smoothstep(uMowStrip.y - 12.0, uMowStrip.y, abs(mp.y - uMowStrip.x)));
+          tCol = mix(tCol, tSample(tGreen, mp * 0.6).rgb * uTintG * vec3(1.08, 1.1, 1.0), strip * 0.45 * (1.0 - tW.z));
+          // longer grass away from the strip: darker clumps
+          tCol *= 1.0 - (1.0 - strip) * inMow * 0.09 * smoothstep(0.45, 0.8, tNoise(mp * 0.06));
+        }
         diffuseColor *= vec4(tCol, 1.0);`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness * (tSample(rGreen, vTW.xz).g * tW.x + tSample(rDry, vTW.xz).g * tW.y + tSample(rSoil, vTW.xz).g * tW.z);`)
       .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
@@ -255,7 +273,7 @@ export async function createTerrain(o) {
   const [tuft, dry, rock, tree] = await Promise.all(['grass_tuft', 'dry_grass_patch', 'rock', 'tree_cluster']
     .map((n) => (C.scatter.models.includes(n) ? tryGLB(o.gltfLoader, `models/scatter/${n}.glb`) : null)));
   const glbs = { tuft, dry, rock, tree };
-  const mat = terrainMaterial(o.texLoader, o.maxAniso);
+  const mat = terrainMaterial(o.texLoader, o.maxAniso, o.mow);
 
   function build(now = false) {
     state.group.clear();
@@ -283,7 +301,7 @@ export async function createTerrain(o) {
     g.setAttribute('aEdge', new THREE.BufferAttribute(edge, 1));
     g.computeVertexNormals();
     const ground = new THREE.Mesh(g, mat);
-    ground.receiveShadow = true; ground.castShadow = true;
+    ground.receiveShadow = true; ground.castShadow = false;   // (3 m mounds: their shadows never showed, and the shadow pass drew all 295k triangles)
     state.group.add(ground);
 
     // ---- scatter

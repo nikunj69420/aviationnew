@@ -76,3 +76,5 @@ Sand3D by Sandflow (https://sandflow.ai/sand3d/, objects CC BY 4.0).
 - sand_waiting_seats.glb (Bench, Sand3D objaverse-d7da936fcb984b55a8145007d669d702): "URKI Bancada 3 plazas" by biplax, https://sketchfab.com/3d-models/d7da936fcb984b55a8145007d669d702, CC-BY-4.0; modified: rewritten as a sand3d program
 - sand_water_cooler.glb (Dispenser, Sand3D objaverse-00590662258c4bc3b0e0447e06be1690): "Water Dispenser" by hunkodani, https://sketchfab.com/3d-models/00590662258c4bc3b0e0447e06be1690, CC-BY-4.0; modified: rewritten as a sand3d program
 - sand_writing_chair.glb (Writing chair, Sand3D objaverse-95dc0c78213d4626971412437e4e8830): "Student Desk" by explainedlake98, https://sketchfab.com/3d-models/95dc0c78213d4626971412437e4e8830, CC-BY-4.0; modified: rewritten as a sand3d program
+
+- `gse_cart.glb`, `gse_tug.glb`, `gse_dolly.glb`: baggage cart, baggage tractor and ULD container dolly, made for this site with Tripo AI from a written description; shape only (painted in main.js, gsePainted), reduced from 5 million triangles to about 2,600 each and meshopt-compressed with gltf-transform.

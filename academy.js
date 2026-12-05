@@ -3,7 +3,7 @@
 // group, so the airport scene can place it anywhere. Building space: the facade sits on z = 0 facing +z, the lobby
 // runs back to z = -14 (x -8..8), the rooms behind it, and door C's corridor ends in sliding doors at z = -23.
 import * as THREE from 'three';
-import { texCap } from './tier.js';
+import { texCap, LOW_MEM } from './tier.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -16,8 +16,8 @@ let scene = null;     // the building's group (every helper's default parent)
 let renderer = null;
 let MAX_ANISO = 4;
 let T, M;
-// ?school=new: the redesigned exterior (a wing for a roof, a tail-fin sign): buildWing below
-const SCHOOL_NEW = new URLSearchParams(location.search).get('school') === 'new';
+// The redesigned exterior (a wing for a roof, a tail-fin sign): buildWing below. ?school=old for the earlier design
+const SCHOOL_NEW = new URLSearchParams(location.search).get('school') !== 'old';
 let LOGO_IMG = null;
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -87,10 +87,12 @@ function tickScreens(now) {
     if (live) { s.lat = now + 33; drawLive(s); }                  // the page's copy of the screen runs at 30 fps
   }
 }
-function canvasTex(w, h, draw, { repeat = null, srgb = true } = {}) {
+// (k: pixels per drawing unit, for the wall art only: the baked parts are matched by their maps' pixels, academy's matSig)
+function canvasTex(w, h, draw, { repeat = null, srgb = true, k = 1 } = {}) {
   const c = document.createElement('canvas');
-  c.width = w; c.height = h;
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
   const g = c.getContext('2d');
+  if (k !== 1) g.scale(c.width / w, c.height / h);
   draw(g, w, h);
   const t = new THREE.CanvasTexture(c);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
@@ -792,7 +794,7 @@ function buildExterior() {
   // a pair of trees beyond the planters, on the lawn
   if (SCHOOL_NEW) buildWing();
 }
-/** The redesigned exterior (?school=new). The building keeps its rooms, doors and floors; outside it gains:
+/** The redesigned exterior (the default; ?school=old for the earlier one). The building keeps its rooms, doors and floors; outside it gains:
  *  - a wing for a roof: an aerofoil section 3 m deep at its thickest, floating 0.6 m clear of the upper storey,
  *    swept and tapered to upturned winglets, its leading edge out over the forecourt as a deep canopy; white on top
  *    with the brand's cyan along the leading edge and the logo across it (for the views from above), warm timber
@@ -1103,7 +1105,7 @@ function buildReception() {
   for (const sx of [-1, 1]) prop('sand_snake_plant', sx * 5.9, 0, -0.75, sx, { y: 1.05 });
 }
 
-/** The new design's lobby (?school=new): an oak slat ceiling, a compass rose in the floor before reception, and a
+/** The new design's lobby (the default): an oak slat ceiling, a compass rose in the floor before reception, and a
  *  split-flap departures board over the right-hand seats with the day's classes. All static: it is baked with the rest
  *  (models/lobby_baked_new.glb). */
 function buildLobbyNew() {
@@ -3015,6 +3017,7 @@ async function loadBakedLobby() {
     if (!geo.boundingBox) geo.computeBoundingBox();
     if (_tb.copy(geo.boundingBox).applyMatrix4(n.matrixWorld).intersectsBox(TEAM_OLD)) geo = dropTriangles(geo, n.matrixWorld, inTeamOld);
     const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.src = src;   // (the live material it stands for: finishInterior)
     n.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
     // (the bake carries its own light, so it takes no live shadow; but it casts one: the live-lit props inside
     //  (desks, chairs, plants) would otherwise catch the sun straight through the walls, floors and ceilings)
@@ -3097,6 +3100,197 @@ function airliner({ tail = M.paintNavy, stripe: stripeMat = M.paintCyan, gear = 
  * Build the whole school into a new group and return it with its moving parts.
  * The group is built at the origin (the baked lobby is matched in building space), then the caller places it.
  */
+
+// ---------------------------------------------------------------- the interior's finish (the new design)
+/** After the bake has matched its parts: the ceilings an even tone (the bake left them blotchy and grey, darkest
+ *  between the light panels) and a lighter carpet tile on the floors that had the dark slate one. The baked parts'
+ *  own materials are changed, not the live ones (whose look is what the bake matches parts by). */
+function finishInterior() {
+  const baked = scene.getObjectByName('lobby-baked');
+  if (!baked) return;
+  const even = new Map(), carpets = new Map();
+  const tile = canvasTex(512, 512, (g, w, h) => {
+    // 50 cm tiles laid quarter-turned, so the pile catches the light two ways (only just); a fine loop texture in each
+    const n = 2, t = w / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const turn = (i + j) % 2, k = turn ? 0 : 3;
+      g.fillStyle = `rgb(${84 + k},${94 + k},${118 + k})`; g.fillRect(i * t, j * t, t, t);
+      g.strokeStyle = turn ? 'rgba(40,48,70,0.12)' : 'rgba(150,162,190,0.09)'; g.lineWidth = 1;
+      for (let q = 3; q < t; q += 4) { g.beginPath(); if (turn) { g.moveTo(i * t + q, j * t); g.lineTo(i * t + q, j * t + t); } else { g.moveTo(i * t, j * t + q); g.lineTo(i * t + t, j * t + q); } g.stroke(); }
+    }
+    speckle(g, w, h, 9000, ['#6b7898', '#3e4862', '#7d89a6'], 0.35, [1, 2]);
+    g.fillStyle = 'rgba(30,36,52,0.18)'; for (let i = 0; i <= n; i++) { g.fillRect(i * t - 1, 0, 2, h); g.fillRect(0, i * t - 1, w, 2); }
+  });
+  // (the rooms' plain painted walls: the bake's smudges show on them too; less evened than the ceilings)
+  const PLAIN_WALLS = new Set(['ebe8e2', 'e9e6df']);
+  const evened = (mat, level, keep, key) => {
+    if (!even.has(mat)) {
+      const c = mat.clone();
+      // the bake's light kept to `keep`, the rest an even level (as a lit office ceiling or wall reads)
+      c.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI', `mix( vec3( ${level.toFixed(2)} ), lightMapTexel.rgb * lightMapIntensity * RECIPROCAL_PI, ${keep.toFixed(2)} )`); };
+      c.customProgramCacheKey = () => key;
+      even.set(mat, c);
+    }
+    return even.get(mat);
+  };
+  baked.traverse((o) => {
+    const src = o.userData.src;
+    if (!o.isMesh || !src) return;
+    if (src === M.ceiling) o.material = evened(o.material, 0.8, 0.45, 'ceiling-even');
+    else if (!src.map && src.color && PLAIN_WALLS.has(src.color.getHexString())) o.material = evened(o.material, 0.78, 0.55, 'wall-even');
+    // the founder's "what we started" board, navy on his navy wall: the bake left it in the dark; shown evenly lit
+    else if (src.map && src.map.image && src.map.image === RT?.since?.image) o.material = new THREE.MeshBasicMaterial({ map: src.map, color: 0xe6e6e6 });
+    else if (CARPET.includes(src) && src.map) {
+      if (!carpets.has(o.material)) {
+        const c = o.material.clone(), t = repeatOf(tile, src.map.repeat.x, src.map.repeat.y);
+        c.map = t; carpets.set(o.material, c);
+      }
+      o.material = carpets.get(o.material);
+    }
+  });
+}
+
+/** Posters, a route map and an acoustic slat wall for the first floor's two rooms (they came after the bake: their
+ *  own dynamic group, lit live, a little glow of their own so they read without the rooms' retired lights) */
+function buildWallArt() {
+  const g = new THREE.Group(); g.userData.dynamic = true; g.name = 'wall-art'; g.position.y = LIFT.ff; scene.add(g);
+  const { x0, mid, studyBack } = FF;
+  const NAVY = '#111c44', CYAN = '#00a2e5', SKY = '#4cc3f2', INK = '#f2f4f8';
+  const artTex = (w, h, draw) => canvasTex(w, h, draw, { k: LOW_MEM ? 1 : 2 });   // (twice the pixels: read up close)
+  const art = (tex, w, h, x, y, z, facing, frame = true) => {
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.42 });
+    const n = { '+x': [1, 0], '-x': [-1, 0], '+z': [0, 1], '-z': [0, -1] }[facing];
+    if (frame) box(n[0] ? 0.035 : w + 0.06, h + 0.06, n[0] ? w + 0.06 : 0.035, M.frameBlack, x + n[0] * 0.018, y, z + n[1] * 0.018, g, { cast: false, receive: true });
+    return panel(w, h, mat, x + n[0] * 0.04, y, z + n[1] * 0.04, facing, g);
+  };
+  const title = (c, w, kicker, head, dark = true) => {
+    c.fillStyle = dark ? SKY : CYAN; c.font = FONT(600, 20, "'JetBrains Mono', monospace"); c.letterSpacing = '5px'; c.fillText(kicker, 44, 66); c.letterSpacing = '0px';
+    c.fillStyle = dark ? INK : NAVY; c.font = FONT(500, 46, DISPLAY); c.fillText(head, 44, 124);
+    c.fillStyle = CYAN; c.fillRect(44, 146, 70, 5);
+  };
+
+  // ---- the phonetic alphabet
+  const phonetic = artTex(600, 840, (c, w, h) => {
+    c.fillStyle = NAVY; c.fillRect(0, 0, w, h);
+    title(c, w, 'RADIOTELEPHONY', 'Say it clearly');
+    const words = ['Alfa', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'Mike', 'November', 'Oscar', 'Papa', 'Quebec', 'Romeo', 'Sierra', 'Tango', 'Uniform', 'Victor', 'Whiskey', 'X-ray', 'Yankee', 'Zulu'];
+    words.forEach((wd, i) => {
+      const col = (i / 13) | 0, row = i % 13, x = 44 + col * 270, y = 190 + row * 42;
+      c.fillStyle = CYAN; c.fillRect(x, y, 34, 32);
+      c.fillStyle = '#fff'; c.font = FONT(700, 22); c.textAlign = 'center'; c.fillText(wd[0], x + 17, y + 24);
+      c.textAlign = 'left'; c.fillStyle = INK; c.font = FONT(500, 24); c.fillText(wd, x + 48, y + 24);
+    });
+    c.fillStyle = 'rgba(242,244,248,0.6)'; c.font = FONT(500, 17, "'JetBrains Mono', monospace");
+    c.fillText('0 ZE-RO  1 WUN  2 TOO  3 TREE  4 FOW-ER', 44, 776); c.fillText('5 FIFE  6 SIX  7 SEV-EN  8 AIT  9 NIN-ER', 44, 804);
+  });
+  // ---- the basic six
+  const six = artTex(600, 840, (c, w, h) => {
+    c.fillStyle = '#f3efe6'; c.fillRect(0, 0, w, h);
+    title(c, w, 'INSTRUMENTS', 'The basic six', false);
+    const R = 74, cx = [128, 300, 472], cy = [300, 560];
+    const dial = (x, y) => { c.fillStyle = '#1b1d22'; c.beginPath(); c.arc(x, y, R + 8, 0, 7); c.fill(); c.fillStyle = '#0d0e11'; c.beginPath(); c.arc(x, y, R, 0, 7); c.fill();
+      c.strokeStyle = '#e8e8e8'; for (let k = 0; k < 36; k++) { const a = (k / 36) * Math.PI * 2, r0 = k % 3 ? R - 7 : R - 13; c.lineWidth = k % 3 ? 1.5 : 3; c.beginPath(); c.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0); c.lineTo(x + Math.cos(a) * (R - 2), y + Math.sin(a) * (R - 2)); c.stroke(); } };
+    const needle = (x, y, a, len, col = '#fff', wd = 5) => { c.strokeStyle = col; c.lineWidth = wd; c.lineCap = 'round'; c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); c.stroke(); c.fillStyle = '#333'; c.beginPath(); c.arc(x, y, 6, 0, 7); c.fill(); };
+    // airspeed: the coloured arcs, the needle in the green
+    dial(cx[0], cy[0]);
+    for (const [a0, a1, col] of [[-2.2, -0.6, '#f4f4f4'], [-1.9, 0.9, '#2fa84f'], [0.9, 1.7, '#f2c21b']]) { c.strokeStyle = col; c.lineWidth = 7; c.beginPath(); c.arc(cx[0], cy[0], R - 18, a0, a1); c.stroke(); }
+    needle(cx[0], cy[0], 0.1, R - 14);
+    // attitude: sky over ground, the little aircraft
+    c.save(); c.beginPath(); c.arc(cx[1], cy[0], R, 0, 7); c.clip();
+    c.fillStyle = '#2f7fd0'; c.fillRect(cx[1] - R, cy[0] - R, 2 * R, R + 6); c.fillStyle = '#8a5a2b'; c.fillRect(cx[1] - R, cy[0] + 6, 2 * R, R);
+    c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.moveTo(cx[1] - R, cy[0] + 6); c.lineTo(cx[1] + R, cy[0] + 6); c.stroke();
+    for (const k of [-1, 1]) { c.beginPath(); c.moveTo(cx[1] - 18, cy[0] + 6 + k * 22); c.lineTo(cx[1] + 18, cy[0] + 6 + k * 22); c.stroke(); }
+    c.restore(); c.fillStyle = '#1b1d22'; c.beginPath(); c.arc(cx[1], cy[0], R + 8, 0, 7); c.arc(cx[1], cy[0], R, 0, 7, true); c.fill();
+    c.strokeStyle = '#f2a01b'; c.lineWidth = 5; c.beginPath(); c.moveTo(cx[1] - 40, cy[0]); c.lineTo(cx[1] - 12, cy[0]); c.lineTo(cx[1], cy[0] + 10); c.lineTo(cx[1] + 12, cy[0]); c.lineTo(cx[1] + 40, cy[0]); c.stroke();
+    // altimeter: numbers, two hands
+    dial(cx[2], cy[0]); c.fillStyle = '#fff'; c.font = FONT(700, 18); c.textAlign = 'center';
+    for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2 - Math.PI / 2; c.fillText(String(k), cx[2] + Math.cos(a) * (R - 26), cy[0] + Math.sin(a) * (R - 26) + 6); }
+    needle(cx[2], cy[0], -Math.PI / 2 + 1.1, R - 32, '#fff', 7); needle(cx[2], cy[0], -Math.PI / 2 + 4.1, R - 12, '#fff', 4);
+    // turn coordinator
+    dial(cx[0], cy[1]); c.fillStyle = '#fff'; c.font = FONT(700, 16); c.fillText('L', cx[0] - 52, cy[1] + 34); c.fillText('R', cx[0] + 52, cy[1] + 34);
+    c.fillRect(cx[0] - 44, cy[1] - 3, 88, 6); c.fillRect(cx[0] - 4, cy[1] - 16, 8, 14); c.beginPath(); c.arc(cx[0], cy[1], 9, 0, 7); c.fill();
+    c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(cx[0] - 34, cy[1] + 34, 68, 14); c.fillStyle = '#111'; c.beginPath(); c.arc(cx[0], cy[1] + 41, 6, 0, 7); c.fill();
+    // heading: the rose
+    dial(cx[1], cy[1]); c.fillStyle = '#fff'; c.font = FONT(700, 20);
+    ['N', 'E', 'S', 'W'].forEach((l, k) => { const a = (k / 4) * Math.PI * 2 - Math.PI / 2; c.fillText(l, cx[1] + Math.cos(a) * (R - 28), cy[1] + Math.sin(a) * (R - 28) + 7); });
+    c.fillStyle = '#f2a01b'; c.beginPath(); c.moveTo(cx[1], cy[1] - 30); c.lineTo(cx[1] + 8, cy[1] + 10); c.lineTo(cx[1] - 8, cy[1] + 10); c.fill();
+    // vertical speed
+    dial(cx[2], cy[1]); c.fillStyle = '#fff'; c.font = FONT(700, 15); c.fillText('UP', cx[2] - 30, cy[1] - 24); c.fillText('DN', cx[2] - 30, cy[1] + 34);
+    needle(cx[2], cy[1], Math.PI, R - 14);
+    c.fillStyle = NAVY; c.font = FONT(600, 19); c.textAlign = 'center';
+    [['Airspeed', 'Attitude', 'Altitude'], ['Turn', 'Heading', 'Vertical speed']].forEach((row, j) => row.forEach((t, i) => c.fillText(t, cx[i], cy[j] + R + 40)));
+    c.textAlign = 'left'; c.fillStyle = '#5a6078'; c.font = FONT(500, 20); c.fillText('Scan them in this order, again and again.', 44, 790);
+  });
+  // ---- reading a METAR
+  const metar = artTex(600, 840, (c, w, h) => {
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h);
+    title(c, w, 'MET', 'Reading a METAR', false);
+    const parts = [['VIXX', 'Station', '#00a2e5'], ['041330Z', 'Day 4, 13:30 UTC', '#7c5cff'], ['27008KT', 'Wind 270° at 8 kt', '#2fa84f'], ['6000', 'Visibility 6 km', '#f2a01b'],
+      ['FEW030', 'Few clouds at 3,000 ft', '#e2553a'], ['28/14', 'Temperature 28, dew point 14', '#c0392b'], ['Q1012', 'QNH 1012 hPa', '#111c44'], ['NOSIG', 'No significant change', '#5a6078']];
+    c.font = FONT(700, 22, "'JetBrains Mono', monospace"); let x = 44, y = 210;
+    for (const [t, , col] of parts) { const tw = c.measureText(t + ' ').width; if (x + tw > w - 30) { x = 44; y += 46; } c.fillStyle = '#1b1d22'; c.fillText(t, x, y); c.fillStyle = col; c.fillRect(x, y + 8, c.measureText(t).width, 4); x += tw; }
+    parts.forEach(([t, d, col], i) => { const yy = 360 + i * 54; c.fillStyle = col; c.fillRect(44, yy - 20, 10, 32); c.fillStyle = '#1b1d22'; c.font = FONT(700, 20, "'JetBrains Mono', monospace"); c.fillText(t, 70, yy + 4); c.fillStyle = '#5a6078'; c.font = FONT(500, 21); c.fillText(d, 220, yy + 4); });
+  });
+  // ---- the four forces
+  const forces = artTex(600, 840, (c, w, h) => {
+    c.fillStyle = NAVY; c.fillRect(0, 0, w, h);
+    title(c, w, 'PRINCIPLES OF FLIGHT', 'The four forces');
+    const x = 300, y = 470;
+    c.fillStyle = '#e9edf4';   // an airliner seen from the side, nose to the right
+    c.beginPath(); c.moveTo(x - 190, y - 6); c.quadraticCurveTo(x - 200, y + 14, x - 170, y + 16); c.lineTo(x + 150, y + 16); c.quadraticCurveTo(x + 205, y + 12, x + 210, y - 2); c.quadraticCurveTo(x + 190, y - 22, x + 140, y - 22); c.lineTo(x - 150, y - 22); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(x - 150, y - 20); c.lineTo(x - 196, y - 96); c.lineTo(x - 168, y - 96); c.lineTo(x - 112, y - 20); c.fill();
+    c.fillStyle = '#b8c2d4'; c.fillRect(x - 30, y + 2, 120, 8); c.fillStyle = '#9aa6bd'; c.beginPath(); c.ellipse(x + 30, y + 22, 26, 11, 0, 0, 7); c.fill();
+    const arrow = (x0, y0, x1, y1, col, label, lx, ly) => {
+      c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 9; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+      const a = Math.atan2(y1 - y0, x1 - x0); c.beginPath(); c.moveTo(x1 + Math.cos(a) * 18, y1 + Math.sin(a) * 18); c.lineTo(x1 + Math.cos(a + 2.4) * 22, y1 + Math.sin(a + 2.4) * 22); c.lineTo(x1 + Math.cos(a - 2.4) * 22, y1 + Math.sin(a - 2.4) * 22); c.fill();
+      c.font = FONT(700, 28); c.textAlign = 'center'; c.fillText(label, lx, ly);
+    };
+    arrow(x, y - 30, x, y - 200, SKY, 'LIFT', x, y - 236);
+    arrow(x, y + 30, x, y + 200, '#f2a01b', 'WEIGHT', x, y + 256);
+    arrow(x + 220, y, x + 262, y, '#2fa84f', 'THRUST', x + 210, y - 40);
+    arrow(x - 205, y, x - 250, y, '#e2553a', 'DRAG', x - 214, y - 40);
+    c.textAlign = 'left'; c.fillStyle = 'rgba(242,244,248,0.7)'; c.font = FONT(500, 21); c.fillText('In steady level flight they balance.', 44, 800);
+  });
+  // ---- the route map: India's busiest routes out of Delhi and Mumbai, on a navy grid (no coastlines: a route board)
+  const routes = artTex(1600, 600, (c, w, h) => {
+    c.fillStyle = '#0d1738'; c.fillRect(0, 0, w, h);
+    const L0 = 52, L1 = 112, B0 = 0, B1 = 36;   // the window: longitudes and latitudes
+    const P = (lon, lat) => [80 + ((lon - L0) / (L1 - L0)) * (w - 160), 110 + (1 - (lat - B0) / (B1 - B0)) * (h - 170)];
+    c.strokeStyle = 'rgba(76,195,242,0.1)'; c.lineWidth = 1;
+    for (let lon = 55; lon <= 110; lon += 5) { const [x] = P(lon, 0); c.beginPath(); c.moveTo(x, 90); c.lineTo(x, h - 50); c.stroke(); }
+    for (let lat = 0; lat <= 35; lat += 5) { const [, y] = P(60, lat); c.beginPath(); c.moveTo(60, y); c.lineTo(w - 60, y); c.stroke(); }
+    const C = { DEL: [77.1, 28.6], BOM: [72.9, 19.1], BLR: [77.7, 13.2], MAA: [80.2, 13.0], CCU: [88.4, 22.6], HYD: [78.4, 17.2], GOI: [73.8, 15.4], AMD: [72.6, 23.1],
+      COK: [76.4, 10.2], PNQ: [73.9, 18.6], LKO: [80.9, 26.8], GAU: [91.6, 26.1], DXB: [55.4, 25.3], SIN: [103.9, 1.4], BKK: [100.7, 13.7], KTM: [85.4, 27.7], CMB: [79.9, 7.2] };
+    const arc = (a, b, col) => {
+      const [x0, y0] = P(...C[a]), [x1, y1] = P(...C[b]), mx = (x0 + x1) / 2, my = (y0 + y1) / 2 - Math.hypot(x1 - x0, y1 - y0) * 0.18;
+      c.strokeStyle = col; c.lineWidth = 2.4; c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo(mx, my, x1, y1); c.stroke();
+    };
+    for (const b of ['BOM', 'BLR', 'MAA', 'CCU', 'HYD', 'GOI', 'AMD', 'COK', 'PNQ', 'LKO', 'GAU', 'DXB', 'SIN', 'BKK', 'KTM']) arc('DEL', b, 'rgba(0,162,229,0.75)');
+    for (const b of ['BLR', 'MAA', 'CCU', 'HYD', 'GOI', 'COK', 'DXB', 'SIN', 'CMB']) arc('BOM', b, 'rgba(242,194,27,0.6)');
+    for (const [k, [lon, lat]] of Object.entries(C)) {
+      const [x, y] = P(lon, lat), hub = k === 'DEL' || k === 'BOM';
+      c.fillStyle = hub ? '#ffffff' : SKY; c.beginPath(); c.arc(x, y, hub ? 9 : 5, 0, 7); c.fill();
+      c.fillStyle = hub ? '#ffffff' : 'rgba(242,244,248,0.8)'; c.font = FONT(hub ? 700 : 600, hub ? 26 : 19, "'JetBrains Mono', monospace"); c.fillText(k, x + 12, y - 8);
+    }
+    c.fillStyle = SKY; c.font = FONT(600, 22, "'JetBrains Mono', monospace"); c.letterSpacing = '6px'; c.fillText('ROUTE BOARD', 80, 62); c.letterSpacing = '0px';
+    c.fillStyle = INK; c.font = FONT(500, 40, DISPLAY); c.fillText('Busy routes out of Delhi and Mumbai', 330, 66);
+    c.fillStyle = 'rgba(0,162,229,0.9)'; c.fillRect(w - 420, h - 44, 30, 5); c.fillStyle = INK; c.font = FONT(500, 19); c.fillText('from DEL', w - 380, h - 36);
+    c.fillStyle = 'rgba(242,194,27,0.9)'; c.fillRect(w - 250, h - 44, 30, 5); c.fillStyle = INK; c.fillText('from BOM', w - 210, h - 36);
+  });
+
+  // DGCA classroom: the three posters on the partition, facing the class
+  art(phonetic, 1.0, 1.4, mid, 1.75, -3.3, '-x');
+  art(six, 1.0, 1.4, mid, 1.75, -6.5, '-x');
+  art(metar, 1.0, 1.4, mid, 1.75, -9.7, '-x');
+  // ...and an acoustic wall of oak slats on navy felt behind the class display
+  const felt = new THREE.MeshStandardMaterial({ color: 0x17244f, roughness: 1, emissive: 0x17244f, emissiveIntensity: 0.25 });
+  panel(6.3, 3.4, felt, x0 + 0.006, 1.95, -6.9, '+x', g);
+  for (let z = -3.8; z >= -10.0; z -= 0.12) box(0.018, 3.35, 0.05, M.wood, x0 + 0.014, 1.95, z, g, { cast: false, receive: true });
+  // the study room: the route board over the carrels' island, the four forces by the door
+  art(routes, 5.0, 1.875, 7.2, 1.85, studyBack, '+z');
+  art(forces, 1.0, 1.4, 1.2, 1.75, studyBack, '+z');
+}
+
 export async function buildAcademy({ renderer: r }) {
   renderer = r;
   if (getKTX2()) gltfLoader.setKTX2Loader(getKTX2());   // (models whose textures are KTX2)
@@ -3120,8 +3314,9 @@ export async function buildAcademy({ renderer: r }) {
   buildLobby();
   tm('lobby');
   scene.traverse((o) => { if (o.isMesh && (o.material === M.glass || o.material?.transparent)) o.castShadow = false; });
-  await loadBakedLobby();
+  const baked = await loadBakedLobby();
   tm('bake');
+  if (SCHOOL_NEW) { if (baked) finishInterior(); buildWallArt(); }
   // ?bake=lobby: hand the static interior and its lights to tools/bake_receiver.py (then tools/bake_lobby.py in Blender)
   if (BAKE_MODE === 'lobby') { try { console.info('bake export:', await exportLobbyForBake(), 'parts sent'); } catch (e) { console.warn('bake export failed', e); } }
   dressScene();
