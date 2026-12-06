@@ -135,7 +135,7 @@ const GLSL_NOISE = /* glsl */ `
     return mix(c1, c2, 0.42);
   }`;
 
-function terrainMaterial(loader, maxAniso, mow) {
+function terrainMaterial(loader, maxAniso, mow, active) {
   const C = TERRAIN_CONFIG.textures;
   const G = loadSet(loader, C.green, maxAniso), D = loadSet(loader, C.dry, maxAniso), S = loadSet(loader, C.soil, maxAniso);
   const m = matte(new THREE.MeshStandardMaterial({ map: G.diff, normalMap: G.nor, roughnessMap: G.rough, roughness: 1 }), 0.15);   // (grass and soil: matte, gpu.js)
@@ -147,6 +147,9 @@ function terrainMaterial(loader, maxAniso, mow) {
     uDry: { value: C.dryAmount }, uSoil: { value: C.soilAmount }, uSoilDips: { value: C.soilInDips }, uSoilEdges: { value: C.soilAtEdges },
     uHeight: { value: TERRAIN_CONFIG.height },
     // mown grass (optional): a box [x0, x1, z0, z1] cut in stripes along x, and a short-cut strip either side of z = rwyZ
+    // the airport's own ground: outside it the town's ground and the fields lie 3 cm above this flat skirt, and from
+    // afar the two fought for each pixel, a lattice of the skirt's triangles drawn across the fields; not drawn there
+    uActive: { value: active ? new THREE.Vector4(active.x0 - 1, active.x1 + 1, active.z0 - 1, active.z1 + 1) : new THREE.Vector4(-1e9, 1e9, -1e9, 1e9) },
     uMow: { value: new THREE.Vector4(...(mow?.box ?? [0, 0, 0, 0])) }, uMowStrip: { value: new THREE.Vector2(mow?.stripZ ?? 0, mow?.stripHalf ?? 0) },
     uTintG: { value: new THREE.Color(C.tintGreen) }, uTintD: { value: new THREE.Color(C.tintDry) }, uTintS: { value: new THREE.Color(C.tintSoil) },
   };
@@ -161,7 +164,7 @@ function terrainMaterial(loader, maxAniso, mow) {
         uniform sampler2D tGreen, tDry, tSoil, nGreen, nDry, nSoil, rGreen, rDry, rSoil;
         uniform float uScaleNear, uScaleFar, uBlend, uDry, uSoil, uSoilDips, uSoilEdges, uHeight;
         uniform vec3 uTintG, uTintD, uTintS;
-        uniform vec4 uMow; uniform vec2 uMowStrip;
+        uniform vec4 uMow, uActive; uniform vec2 uMowStrip;
         varying float vEdge; varying vec3 vTW;
         ${GLSL_NOISE}
         vec3 tW; // weights: green, dry, soil
@@ -175,7 +178,8 @@ function terrainMaterial(loader, maxAniso, mow) {
           soil = clamp(soil, 0.0, 1.0);
           tW = vec3((1.0 - dry) * (1.0 - soil), dry * (1.0 - soil), soil);
         }`)
-      .replace('#include <map_fragment>', `tWeights();
+      .replace('#include <map_fragment>', `if (vTW.x < uActive.x || vTW.x > uActive.y || vTW.z < uActive.z || vTW.z > uActive.w) discard;
+        tWeights();
         vec3 tCol = tSample(tGreen, vTW.xz).rgb * uTintG * tW.x + tSample(tDry, vTW.xz).rgb * uTintD * tW.y + tSample(tSoil, vTW.xz).rgb * uTintS * tW.z;
         {
           // the mowers' passes: soft light and dark bands along the runway, fading out where they'd shimmer
@@ -273,7 +277,7 @@ export async function createTerrain(o) {
   const [tuft, dry, rock, tree] = await Promise.all(['grass_tuft', 'dry_grass_patch', 'rock', 'tree_cluster']
     .map((n) => (C.scatter.models.includes(n) ? tryGLB(o.gltfLoader, `models/scatter/${n}.glb`) : null)));
   const glbs = { tuft, dry, rock, tree };
-  const mat = terrainMaterial(o.texLoader, o.maxAniso, o.mow);
+  const mat = terrainMaterial(o.texLoader, o.maxAniso, o.mow, o.active);
 
   function build(now = false) {
     state.group.clear();

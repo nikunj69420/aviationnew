@@ -63,6 +63,9 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
   // ---- the fields: the grass material, recoloured per field in its shader
   const fields = grassMat.clone();
   fields.color.set(0xffffff);
+  // matte (gpu.js): a clone doesn't carry the grass's MATTE define, and without it the fields took the photo set's
+  // half-glossy roughness: toward the low sun the whole countryside shone white. Less specular still than the grass.
+  fields.defines = { ...(fields.defines ?? {}), MATTE: '0.080' };
   fields.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFW;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFW = (modelMatrix * vec4(transformed, 1.0)).xz;');
@@ -170,7 +173,7 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
     return mesh;
   };
   boxes(houses, HOUSE, 0.95);
-  boxes(towers, TOWER, 0.7);
+  boxes(towers, TOWER, 0.9);   // (at 0.7 the far towers' sunlit faces glinted)
   const crown = new THREE.IcosahedronGeometry(1, 0).translate(0, 1, 0);
   const treeMesh = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), trees.length);
   trees.forEach(([x, z, r, h, ci], i) => {

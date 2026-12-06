@@ -14,7 +14,7 @@ import { createTerrain, terrainGUI, TERRAIN_CONFIG, WIND } from './terrain.js';
 import { buildCity as buildCityBlocks, boxImpostor } from './city.js';
 import { initPages, embeddedFontCSS } from './pages.js';
 import { startStreets, orderStreets } from './streets.js';
-import { gradeSky, buildLamps, buildClouds, buildBirds, createBloom, lightPools } from './dusk.js';
+import { gradeSky, buildLamps, buildClouds, buildBirds, createBloom } from './dusk.js';
 import { buildOutskirts, FIELDS_GLSL } from './outskirts.js';
 import { TOWN_BOUNDS, TOWN_GLSL } from './town.js';
 import { capTextures, matte, releaseUploaded } from './gpu.js';
@@ -236,18 +236,17 @@ function pbr(name, { color = 0xffffff, rough = 1, normalScale = 1 } = {}) {
   }));
 }
 /** The aprons' concrete. (It was a photograph of small staggered pavers, one tile every 7.5 m: from the air its joints
- *  drew a dense grid over the whole ramp.) Now it is drawn: poured slabs 5 m square, each a shade lighter or darker than
- *  its neighbours, with fine grit, the odd hairline crack and faint sealed joints; one tile is 4 x 4 slabs (20 m). Wide,
+ *  drew a dense grid over the whole ramp.) Now it is drawn: an even pour with fine grit and the odd hairline crack, one
+ *  tile 20 m (slabs and joints, even faint ones, read from the air as a grid ruled over the ramp, and went). Wide,
  *  soft patches of wear and oil, by where on the ground a point is, hide the tile's repeat. */
 const APRON_TILE = 20;
 function apronConcrete() {
-  const N = 1024, S = N / 4, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const N = 1024, cv = document.createElement('canvas'); cv.width = cv.height = N;
   const g = cv.getContext('2d');
   let sd = 11; const r = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-    const v = 150 + (r() - 0.5) * 5, w = (r() - 0.5) * 2;
-    g.fillStyle = `rgb(${v + w | 0},${v | 0},${v - w - 2 | 0})`; g.fillRect(i * S, j * S, S, S);   // (flat: a shading across each slab met its neighbour's light edge with a dark one, a seam)
-  }
+  // one even pour: no slabs and no joints (each slab a shade apart, or a seal line however faint, read from the air
+  // as a grid ruled over the whole ramp); the variation is the wide, soft wear the shader lays on by world position
+  g.fillStyle = 'rgb(150,150,148)'; g.fillRect(0, 0, N, N);
   // grit: tiny light and dark specks
   const id = g.getImageData(0, 0, N, N), d = id.data;
   for (let k = 0; k < d.length; k += 4) { const n = (r() - 0.5) * 14 + (r() < 0.012 ? (r() - 0.5) * 60 : 0); d[k] += n; d[k + 1] += n; d[k + 2] += n; }
@@ -255,11 +254,6 @@ function apronConcrete() {
   // a hairline crack or two
   g.strokeStyle = 'rgba(40,40,40,0.18)'; g.lineWidth = 1;
   for (let k = 0; k < 5; k++) { let x = r() * N, y = r() * N; g.beginPath(); g.moveTo(x, y); for (let q = 0; q < 8; q++) { x += (r() - 0.5) * 40; y += (r() - 0.5) * 40; g.lineTo(x, y); } g.stroke(); }
-  // the joints: a faint seal line
-  for (let k = 0; k <= 4; k++) {
-    const o = k * S;
-    g.fillStyle = 'rgba(30,30,30,0.07)'; g.fillRect(o - 1, 0, 2, N); g.fillRect(0, o - 1, N, 2);   // (seen from the air, any stronger drew a grid)
-  }
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = MAX_ANISO; t.colorSpace = THREE.SRGBColorSpace;
   const m = matte(new THREE.MeshStandardMaterial({ map: t, color: 0xb4b8bc, roughness: 0.95 }));
@@ -272,9 +266,9 @@ function apronConcrete() {
       float aN(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f); return mix(mix(aH(i), aH(i + vec2(1, 0)), u.x), mix(aH(i + vec2(0, 1)), aH(i + vec2(1, 1)), u.x), u.y); }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         float wear = aN(vAW / 55.0) * 0.6 + aN(vAW / 17.0) * 0.4;
-        diffuseColor.rgb *= 0.9 + 0.17 * wear;
+        diffuseColor.rgb *= 0.93 + 0.1 * wear;
         float oil = smoothstep(0.62, 0.8, aN(vAW / 9.0 + 31.0));
-        diffuseColor.rgb *= 1.0 - 0.1 * oil;`);
+        diffuseColor.rgb *= 1.0 - 0.06 * oil;`);
   };
   m.customProgramCacheKey = () => 'apron-concrete';
   return m;
@@ -558,7 +552,10 @@ function treeMaterial(kind) {
   return (TREE_MAT[kind] = m);
 }
 const treeSpots = [];
-const tree = (x, z, palm = rnd() < 0.3) => treeSpots.push([x, z, palm]);
+// (none inside the airport's fence: the airfield is kept clear, grass to the fence; the landside verges, the car park
+// and the school's garden keep theirs)
+const airside = (x, z) => z < L.fenceZ + 2 && z > L.active.z0 - 2 && Math.abs(x) < L.active.x1 + 2;
+const tree = (x, z, palm = rnd() < 0.3) => { if (!airside(x, z)) treeSpots.push([x, z, palm]); };
 function flushTrees() {
   const c = new THREE.Color(), d = new THREE.Object3D();
   const kindOf = ([x, z, palm]) => (palm ? 'palm' : ['round', 'round2', 'umbrella'][Math.abs(Math.floor(x * 7.31 + z * 3.17)) % 3]);
@@ -2169,12 +2166,8 @@ function turnKit(sx, n, seed = 0) {
 /** Floodlight masts round the terminal apron: tall galvanised poles with a crown of lamps facing the stands, along the
  *  apron's south edge (clear of the taxilane's wingtips) and at its east end. One draw for the poles, one for the lamps. */
 function apronMasts() {
-  const steel = [], lamps = [], H = 28, pools = [], halos = [];
+  const steel = [], lamps = [], H = 28;
   const mast = (x, z, yaw) => {
-    // lit for the evening: a glow round the lamp bank, and the pool it throws on the apron in front
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    halos.push([x + fx * 0.9, H + 0.6, z + fz * 0.9]);
-    pools.push({ x: x + fx * 30, z: z + fz * 30, w: 64, d: 56, yaw });
     const put = (geo, y, list, tilt = 0, u = 0, v = 0) => {
       geo.rotateX(tilt).translate(u, y, v).rotateY(yaw).translate(x, 0, z);
       list.push(geo);
@@ -2190,12 +2183,9 @@ function apronMasts() {
   for (const x of [-60, 15, 90, 205]) mast(x, L.apron.z0 - 7, 0);   // (well clear of link B2 at x 140 and its fillets)
   mast(L.apron.x1 + 9, AIR_FACE - 30, -Math.PI / 2);
   const poles = new THREE.Mesh(mergeGeometries(steel), new THREE.MeshStandardMaterial({ color: 0x9a9fa5, roughness: 0.45, metalness: 0.55 }));
-  const heads = new THREE.Mesh(mergeGeometries(lamps), new THREE.MeshStandardMaterial({ color: 0xfff6e2, roughness: 0.3, emissive: 0xfff1d6, emissiveIntensity: 2.4 }));
+  const heads = new THREE.Mesh(mergeGeometries(lamps), new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.3, emissive: 0xfff1d6, emissiveIntensity: 0.35 }));   // (off: no glow, no light on the apron)
   poles.castShadow = true; poles.receiveShadow = true; heads.castShadow = true;
   scene.add(poles, heads);
-  const halo = new THREE.SpriteMaterial({ map: glowTexture(), color: 0xfff0d0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85 });
-  for (const p of halos) { const sp = new THREE.Sprite(halo); sp.position.set(...p); sp.scale.set(13, 9, 1); scene.add(sp); }
-  lightPools(scene, pools, { color: [0.15, 0.13, 0.095], y: 0.1 });
 }
 /** VGDS (visual docking guidance) above a stand: an amber LED display on a bracket, facing the aircraft as it taxis
  *  in, with the aircraft type, the distance to go (counting down) or STOP, and a centreline arrow column. Mounted on
@@ -4207,8 +4197,7 @@ const sPos = new THREE.Vector3(), sTgt = new THREE.Vector3();
 let interiorHidden = false, ACAD_INTERIOR = null, frameNo = 0;
 const _shC = new THREE.Vector3(), _shT = new THREE.Vector3(), _shX = new THREE.Vector3(), _shY = new THREE.Vector3();   // (the shadow box's centre)
 // Supersampling, decided from the frame rate: frames timed over three seconds once the load is over; on while they
-// average under 20 ms, off again past 28 (the gap: drawn larger, frames take longer, and it mustn't flip back and
-// forth). Not on a screen already at 1.5x or more, a handheld or a light device. (A frame over 200 ms is a hidden or
+// average under 20 ms, and then kept for the visit (switched off again, the picture went visibly softer). Not on a screen already at 1.5x or more, a handheld or a light device. (A frame over 200 ms is a hidden or
 // stalled tab: not counted.)
 const RES = { t: 0, n: 0, sum: 0, last: 0 };
 function tuneResolution() {
@@ -4217,9 +4206,9 @@ function tuneResolution() {
   if (!resReady || HANDHELD || LOW_MEM || (devicePixelRatio || 1) >= 1.5 || d > 200) return;
   RES.sum += d; RES.n++;
   if (now - RES.t < 3000 || RES.n < 30) return;
-  const avg = RES.sum / RES.n, want = superSample ? avg < 28 : avg < 20;
+  const avg = RES.sum / RES.n;
   RES.t = now; RES.sum = RES.n = 0;
-  if (want !== superSample) { superSample = want; fitCanvas(); }
+  if (!superSample && avg < 20) { superSample = true; fitCanvas(); }   // (on, never back off: the picture never gets softer during a visit)
 }
 
 // ---- small things far off are not drawn: a mesh whose radius would cover under ~2.5 pixels (a desk inside the school
@@ -4242,13 +4231,13 @@ function detailCull() {
     });
   }
   const N = CULL.list.length; if (!N) return;
-  const f = (renderer.domElement.height / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const f = (renderer.domElement.height / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), cpx = 2.5;
   for (let k = Math.min(N, 900); k > 0; k--) {
     const o = CULL.list[CULL.i++ % N];
     _cullC.copy(o.geometry.boundingSphere.center).applyMatrix4(o.matrixWorld);
     const px = o.userData.cullR * f / Math.max(1, _cullC.distanceTo(camera.position)), off = CULL.off.has(o);
-    if (!off && px < 2.5) { o.layers.set(31); CULL.off.add(o); }
-    else if (off && px > 3) { o.layers.set(0); CULL.off.delete(o); }
+    if (!off && px < cpx) { o.layers.set(31); CULL.off.add(o); }
+    else if (off && px > cpx + 0.5) { o.layers.set(0); CULL.off.delete(o); }
   }
 }
 function frame() {
