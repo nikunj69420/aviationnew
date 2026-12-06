@@ -197,11 +197,18 @@ function terrainMaterial(loader, maxAniso, mow, active) {
           tCol *= 1.0 - (1.0 - strip) * inMow * 0.09 * smoothstep(0.45, 0.8, tNoise(mp * 0.06));
         }
         diffuseColor *= vec4(tCol, 1.0);`)
+      // the ground is a few centimetres under every runway, taxiway, apron and road laid on it: from afar the two fought
+      // for each pixel and the ground's triangles showed through as a lattice. Pushed back by 0.15% of its distance
+      // (in the log depth buffer: a constant offset), it always loses to anything laid on it, and nothing else moves.
+      .replace('#include <logdepthbuf_fragment>', `#include <logdepthbuf_fragment>
+        #if defined( USE_LOGDEPTHBUF )
+          gl_FragDepth = min(gl_FragDepth + log2(1.0015) * logDepthBufFC * 0.5, 1.0);
+        #endif`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = roughness * (tSample(rGreen, vTW.xz).g * tW.x + tSample(rDry, vTW.xz).g * tW.y + tSample(rSoil, vTW.xz).g * tW.z);`)
       .replace('vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
         'vec3 mapN = (tSample(nGreen, vTW.xz).xyz * tW.x + tSample(nDry, vTW.xz).xyz * tW.y + tSample(nSoil, vTW.xz).xyz * tW.z) * 2.0 - 1.0;');
   };
-  m.customProgramCacheKey = () => 'terrain-blend';
+  m.customProgramCacheKey = () => 'terrain-blend-2';
   return m;
 }
 
