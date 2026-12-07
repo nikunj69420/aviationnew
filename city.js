@@ -343,7 +343,7 @@ export function buildCity(o) {
   const parked = [];   // [x, z, yaw] cars along the kerbs
   // every surface goes into one merged mesh per material (thousands of separate strips would cost a draw call each);
   // the polylines are already sampled every ~20 m, so they're walked directly rather than through spline curves
-  const stripGeos = { road: [], walk: [], lane: [], kerb: [] };
+  const stripGeos = { road: [], walk: [], lane: [], kerb: [], median: [] };
   /** a polyline moved sideways by d (m), along its normals */
   const offsetLine = (pts, d) => pts.map((p, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [p[0] + (b[1] - a[1]) / l * d, p[1] - (b[0] - a[0]) / l * d]; });
   const strip = (pts, w, y, tile, bin) => {
@@ -363,36 +363,140 @@ export function buildCity(o) {
     stripGeos[bin].push(g);
   };
   /** dashes straight onto the polyline: 3 m paint, 5 m gap */
-  const dashes = (pts) => {
+  const dashes = (pts, ok = null) => {   // (ok(x, z, ux, uz): whether a dash may go at its middle)
     let acc = 0;
     for (let i = 1; i < pts.length; i++) {
       const [ax, az] = pts[i - 1], [bx, bz] = pts[i], L2 = Math.hypot(bx - ax, bz - az);
-      for (let d = (8 - acc) % 8; d < L2; d += 8) { const e = Math.min(L2, d + 3), t0 = d / L2, t1 = e / L2; o.P.line('white', [ax + (bx - ax) * t0, az + (bz - az) * t0], [ax + (bx - ax) * t1, az + (bz - az) * t1], 0.15); }
+      for (let d = (8 - acc) % 8; d < L2; d += 8) {
+        const e = Math.min(L2, d + 3), t0 = d / L2, t1 = e / L2, tm = (t0 + t1) / 2;
+        if (ok && !ok(ax + (bx - ax) * tm, az + (bz - az) * tm, (bx - ax) / L2, (bz - az) / L2)) continue;
+        o.P.line('white', [ax + (bx - ax) * t0, az + (bz - az) * t0], [ax + (bx - ax) * t1, az + (bz - az) * t1], 0.15);
+      }
       acc = (acc + L2) % 8;
     }
   };
   const laid = [];   // [polyline, width]: every street and lane laid (the infill keeps off them)
   const lit = [];   // the generated streets and avenues (not lanes), for the street lamps (main.js, dusk.js)
   const net = [];   // [polyline, carriageway width, kind]: every street laid, for the loading screen's map (main.js)
+  // Every street is collected first (lay) and laid once all are known (layAll), so each can see the others: kerbs and
+  // centre dashes stop where they run into another street's carriageway (they ran on across every junction's mouth),
+  // parked cars keep out of junctions, and a divided road, its two carriageways two separate lines in the map, each laid
+  // as a whole two-way street, reads as one: where the two run touching or overlapping, no kerbs between them, a median
+  // down the middle instead; and a carriageway lying on top of a wider one (a slip road drawn over its road) gives up
+  // its own markings. (The map has no one-way tags: the pairing is read from the shapes.)
+  const queue = [];   // { r, kind, w, id }
   const lay = (pts, kind, width, clip = runs) => {
     for (const r of clip(pts)) {
-      net.push([r, kind === 'lane' ? (width ?? 5) : (width ?? (kind === 'arterial' ? 18 : C.street)), kind]);
-      if (clip === runs && kind !== 'lane') lit.push({ pts: r, w: width ?? (kind === 'arterial' ? 18 : C.street) });
-      laid.push([r, kind === 'lane' ? (width ?? 5) : (width ?? (kind === 'arterial' ? 18 : C.street)) + 5]);
-      if (kind === 'lane') { strip(r, width ?? 5, 0.026, 6, 'lane'); continue; }
-      const w = width ?? (kind === 'arterial' ? 18 : C.street);
+      const w = kind === 'lane' ? (width ?? 5) : (width ?? (kind === 'arterial' ? 18 : C.street));
+      net.push([r, w, kind]);
+      if (clip === runs && kind !== 'lane') lit.push({ pts: r, w });
+      laid.push([r, kind === 'lane' ? w : w + 5]);
+      queue.push({ r, kind, w, id: queue.length });
+    }
+  };
+  /** a flat round patch (a road's or footpath's end at a corner), into a strip bin */
+  const disc = (p, rad, y, bin) => {
+    const g = new THREE.CircleGeometry(rad, 20).rotateX(-Math.PI / 2).translate(p[0], y, p[1]);
+    const uv = g.attributes.uv, pos = g.attributes.position, tile = bin === 'road' ? 10 : 4;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / tile, pos.getZ(i) / tile);   // (the material's scale, as the strips')
+    stripGeos[bin].push(g);
+  };
+  const layAll = () => {
+    // every carriageway's segments in a spatial hash
+    const SC = 40, segHash = new Map(), hk = (x, z) => Math.floor(x / SC) * 100003 + Math.floor(z / SC);
+    const hashAll = () => {
+      segHash.clear();
+      for (const q of queue) for (let i = 1; i < q.r.length; i++) {
+        const a = q.r[i - 1], b = q.r[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (l < 1e-3) continue;
+        const sg = { q, a, ux: (b[0] - a[0]) / l, uz: (b[1] - a[1]) / l, l }, m = q.w / 2 + 3;
+        for (let ix = Math.floor((Math.min(a[0], b[0]) - m) / SC); ix <= Math.floor((Math.max(a[0], b[0]) + m) / SC); ix++)
+          for (let iz = Math.floor((Math.min(a[1], b[1]) - m) / SC); iz <= Math.floor((Math.max(a[1], b[1]) + m) / SC); iz++) {
+            const k = ix * 100003 + iz; if (!segHash.has(k)) segHash.set(k, []); segHash.get(k).push(sg);
+          }
+      }
+    };
+    hashAll();
+    /** the other carriageways near (x, z): { q, d (from its centreline), par (within 20 degrees of ux, uz) } */
+    const others = (x, z, self, ux, uz) => {
+      const out = new Map();
+      for (const sg of segHash.get(hk(x, z)) ?? []) {
+        if (sg.q === self) continue;
+        const t = Math.max(0, Math.min(sg.l, (x - sg.a[0]) * sg.ux + (z - sg.a[1]) * sg.uz));
+        const d = Math.hypot(x - sg.a[0] - sg.ux * t, z - sg.a[1] - sg.uz * t), pv = out.get(sg.q);
+        if (!pv || d < pv.d) out.set(sg.q, { q: sg.q, d, par: Math.abs(ux * sg.ux + uz * sg.uz) > 0.94 });
+      }
+      return [...out.values()];
+    };
+    const inside = (o2, pad) => o2.d < o2.q.w / 2 + pad;
+    // (a carriageway lying within a wider parallel one, or an equal one laid earlier)
+    const under = (os, q) => os.some((o2) => o2.par && inside(o2, 0) && o2.q.kind !== 'lane' && (o2.q.w > q.w || (o2.q.w === q.w && o2.q.id < q.id)));
+    const fine = (pts, step) => { const out = [pts[0]]; for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step)); for (let k = 1; k <= n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); } return out; };
+    const runsOf = (pts, ok) => { const out = []; let cur = []; pts.forEach((p, i) => { if (ok[i]) cur.push(p); else { if (cur.length > 1) out.push(cur); cur = []; } }); if (cur.length > 1) out.push(cur); return out; };
+    // a lane that stops just short of a street (the map's lines end a few metres off it, and a strip of bare ground
+    // cut the lane off) runs on into it, up to 12 m; then everything is hashed again, so the street's kerb opens for it
+    const ext = (q, p, nb) => {
+      const l = Math.hypot(p[0] - nb[0], p[1] - nb[1]) || 1, ux = (p[0] - nb[0]) / l, uz = (p[1] - nb[1]) / l;
+      if (others(p[0], p[1], q, ux, uz).some((o2) => o2.q.kind !== 'lane' && inside(o2, -0.5))) return null;   // (already in it)
+      for (let d = 1; d <= 12; d++) {
+        const x = p[0] + ux * d, z = p[1] + uz * d;
+        if (others(x, z, q, ux, uz).some((o2) => o2.q.kind !== 'lane' && inside(o2, -0.5))) return [x, z];
+      }
+      return null;
+    };
+    for (const q of queue) if (q.kind === 'lane' && q.r.length > 1) {
+      const a0 = ext(q, q.r[0], q.r[1]), a1 = ext(q, q.r[q.r.length - 1], q.r[q.r.length - 2]);
+      if (a0 || a1) q.r = [...(a0 ? [a0] : []), ...q.r, ...(a1 ? [a1] : [])];
+    }
+    hashAll();
+    for (const q of queue) {
+      const { r, kind, w } = q;
+      if (kind === 'lane') { strip(r, w, 0.026, 6, 'lane'); continue; }
       strip(r, w + 5, 0.025, 4, 'walk');                                  // the footpath either side
       strip(r, w, kind === 'arterial' ? 0.029 : 0.027, 10, 'road');
-      // a pale concrete kerb between the road and the footpath, each side (it was road straight onto paving)
-      for (const sd of [-1, 1]) strip(offsetLine(r, sd * (w / 2 + 0.2)), 0.35, 0.031, 2, 'kerb');
-      if (w >= 7) dashes(r);
+      // a pale concrete kerb between the road and the footpath, each side, broken at every mouth; a median where the
+      // side runs against the other carriageway of a divided road
+      const f = fine(r, 2), n = f.length;
+      const kerbOk = [[], []], med = [[], []];
+      for (let i = 0; i < n; i++) {
+        const a = f[Math.max(0, i - 1)], b = f[Math.min(n - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / l, uz = (b[1] - a[1]) / l;
+        const gone = under(others(f[i][0], f[i][1], q, ux, uz), q);
+        [-1, 1].forEach((sd, k) => {
+          const ex = f[i][0] + uz * sd * (w / 2 + 0.2), ez = f[i][1] - ux * sd * (w / 2 + 0.2), oe = others(ex, ez, q, ux, uz);
+          const open = oe.some((o2) => !o2.par && inside(o2, 0.6));
+          const pair = oe.find((o2) => o2.par && inside(o2, 1.5) && o2.q.kind !== 'lane');
+          kerbOk[k].push(!gone && !open && !pair);
+          if (pair && !gone && !open && q.id < pair.q.id) {
+            const gap = pair.d - 0.2 - pair.q.w / 2, off = sd * (w / 2 + gap / 2);   // (the gap between the two edges; < 0: they overlap)
+            med[k].push([i, f[i][0] + uz * off, f[i][1] - ux * off, Math.max(1.2, gap)]);
+          }
+        });
+      }
+      // (runs under 4 m dropped: specks of kerb where a mouth's edge flickered)
+      [-1, 1].forEach((sd, k) => { for (const run of runsOf(offsetLine(f, sd * (w / 2 + 0.2)), kerbOk[k])) if (run.length > 2) strip(run, 0.35, 0.031, 2, 'kerb'); });
+      // where an end meets another street (a corner, or a T), a round of road and of footpath: the square ends left
+      // stepped notches in the corners
+      for (const [p, nb] of [[r[0], r[1]], [r[r.length - 1], r[r.length - 2]]]) {
+        const l = Math.hypot(nb[0] - p[0], nb[1] - p[1]) || 1;
+        if (!others(p[0], p[1], q, (nb[0] - p[0]) / l, (nb[1] - p[1]) / l).some((o2) => o2.q.kind !== 'lane' && inside(o2, 0.5))) continue;
+        disc(p, w / 2 + 2.5, 0.0249, 'walk'); disc(p, w / 2, kind === 'arterial' ? 0.0289 : 0.0269, 'road');
+      }
+      // the medians, each side's: consecutive points (2 m apart) make one run, as wide as the gap it fills on average
+      for (const side of med) {
+        let run = [];
+        const endRun = () => { if (run.length > 1) strip(run.map(([, x, z]) => [x, z]), run.reduce((s2, m) => s2 + m[3], 0) / run.length, 0.033, 2, 'median'); run = []; };
+        for (const m of side) { if (run.length && m[0] !== run[run.length - 1][0] + 1) endRun(); run.push(m); }
+        endRun();
+      }
+      if (w >= 7) dashes(r, (x, z, ux, uz) => { const os = others(x, z, q, ux, uz); return !under(os, q) && !os.some((o2) => !o2.par && inside(o2, 1)); });
       if (kind === 'arterial') continue;
-      // cars parked along both kerbs
+      // cars parked along both kerbs (not in a junction, nor on another carriageway)
       for (let i = 1; i < r.length; i++) {
         const [ax, az] = r[i - 1], [bx, bz] = r[i], L2 = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L2, uz = (bz - az) / L2;
         for (let d = 3; d < L2; d += 6) for (const side of [-1, 1]) {
-          if (rnd() > C.streetParking) continue;
+          if (rnd() > C.streetParking) continue;   // (drawn first, as always: the town's later draws stay as they were)
           const off = side * (w / 2 - 1.2), x = ax + ux * d + uz * off, z = az + uz * d - ux * off;
+          if (others(x, z, q, ux, uz).some((o2) => inside(o2, 3))) continue;
           parked.push([x, z, Math.atan2(-uz, ux) + (side > 0 ? 0 : Math.PI)]);
         }
       }
@@ -405,8 +509,11 @@ export function buildCity(o) {
   const airportOnly = (pts) => { const out = []; let cur = []; for (const p of pts) { if (o.inAirport(p[0], p[1]) || o.keepOut(p[0], p[1], -6) || !inTown(p)) { if (cur.length > 1) out.push(cur); cur = []; } else cur.push(p); } if (cur.length > 1) out.push(cur); return out; };
   const densify = (pts) => { const out = [pts[0]]; for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 15)); for (let k = 1; k <= n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); } return out; };
   for (const rd of realRoads) lay(densify(rd.pts), rd.w <= 5 ? 'lane' : rd.w >= 14 ? 'arterial' : 'street', rd.w, airportOnly);
+  layAll();
   const kerbMat = matte(new THREE.MeshStandardMaterial({ color: 0xc9c5bc, roughness: 0.9 }), 0.3);
-  for (const [bin, mat] of [['road', o.roadMat], ['walk', o.sidewalkMat], ['lane', o.laneMat], ['kerb', kerbMat]]) {
+  // (a divided road's median: a strip of weathered concrete, a shade darker than the kerbs)
+  const medMat = matte(new THREE.MeshStandardMaterial({ color: 0xb9b3a7, roughness: 0.9 }), 0.3);
+  for (const [bin, mat] of [['road', o.roadMat], ['walk', o.sidewalkMat], ['lane', o.laneMat], ['kerb', kerbMat], ['median', medMat]]) {
     if (!stripGeos[bin].length) continue;
     const m = new THREE.Mesh(mergeGeometries(stripGeos[bin]), mat); m.receiveShadow = true; o.scene.add(m);
   }
@@ -1323,5 +1430,25 @@ export function buildCity(o) {
     pads: pads.filter(([px, pz]) => Math.hypot(px - x, pz - z) < r).map((q) => q.map((v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))),
     walls: walls.filter(([wx, wz]) => Math.hypot(wx - x, wz - z) < r).length,
   });
-  return { clearPath, fixReal, attachReal, probe, footprints, emptyFenced, near, streetLines: lit, roadNet: net };
+  /** the town as plain blocks, for the stand-in the 3D uses once the film has flown the visitor in (main.js, LITE;
+   *  data/town_standin.json, saved with __dbg.saveTown()): every building as it stands [x, z, yaw, w, d, h, colour],
+   *  the streets [width, x, z, x, z, ...], the lakes [x, z, r] */
+  function standIn() {
+    const r1 = (v) => Math.round(v * 10) / 10, out = [], c = new THREE.Color();
+    for (const [t, rec] of Object.entries(imps)) {
+      const b = bake[t], base = b.avg ?? new THREE.Color(0.7, 0.68, 0.64);
+      rec.items.forEach(([x, z, yaw, sx, sy, sz], i) => {
+        if (gone[t]?.has(i)) return;
+        out.push([r1(x), r1(z), +yaw.toFixed(3), r1(b.size.x * sx), r1(b.size.z * sz), r1(b.size.y * sy), c.copy(base).multiply(rec.tints[i]).getHex()]);
+      });
+    }
+    for (const [x, z, yaw, L2, W2, h] of sheds) out.push([r1(x), r1(z), +yaw.toFixed(3), r1(L2), r1(W2), r1(h), 0x9c9890]);
+    for (const [x, z, yaw, len, dep, h] of shops) out.push([r1(x), r1(z), +yaw.toFixed(3), r1(len), r1(dep), r1(h), 0xc9b9a2]);
+    return {
+      buildings: out,
+      roads: net.map(([pts, w]) => [r1(w), ...pts.flatMap(([x, z]) => [r1(x), r1(z)])]),
+      water: water.map(([x, z, r]) => [r1(x), r1(z), r1(r)]),
+    };
+  }
+  return { clearPath, fixReal, attachReal, probe, footprints, emptyFenced, near, standIn, streetLines: lit, roadNet: net };
 }

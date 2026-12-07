@@ -14,12 +14,13 @@ import * as THREE from 'three';
 
 const R_MAIN = 10, R_CITY = 8;   // corner radii (m): side roads into the main road, the town roads into the city road
 export const FOB_X = 22;         // the foot overbridge (between the forecourt's pick-up shelters at x 0 and 45)
+export const PK_HW = 4;          // half the car park road's width: it meets the main road square, at x 0
 
 /** where the main road is open on each side (x ranges): kerbs and edge lines stop there, verge trees keep out */
 export function mouths(L) {
   const ac = L.acad.x;
   const north = [[-136, -94], [94, 136], [ac - 66, ac - 36], ...L.branches.map((b) => [b.x - b.w / 2 - 9, b.x + b.w / 2 + 9])];
-  const south = [[-40, 8], ...L.access.map((a) => [a.x - 7 - R_MAIN, a.x + 7 + R_MAIN])];
+  const south = [[-PK_HW - R_MAIN, PK_HW + R_MAIN], ...L.access.map((a) => [a.x - 7 - R_MAIN, a.x + 7 + R_MAIN])];
   return { north, south };
 }
 /** the crossroads on the main road: where a town road meets a gate road */
@@ -171,7 +172,12 @@ export function buildRoadsNew(o) {
     flashR.emissiveIntensity = ((t + 0.55) % 1.1) < 0.6 ? 2.2 : 0.06;
   });
 
-  // ---- the car park: a turning circle at the end of its road, an entry booth with barriers
+  // ---- the car park: its road meets the main road square (it curved in askew, from the wrong side for traffic that
+  // keeps left), rounded kerbed corners, a zebra and a stop line; a turning circle at its end, an entry booth
+  for (const s of [-1, 1]) corner([s * PK_HW, edgeS], [s, 0], [0, 1], R_MAIN);
+  zebra('z', edgeS + 1.5, edgeS + 4.5, -PK_HW, PK_HW);
+  P.line('white', [-PK_HW + 0.5, edgeS + 6], [-0.2, edgeS + 6], 0.45);   // (out: the west half, keeping left)
+  P.line('white', [0, edgeS + 6], [0, edgeS + 14], 0.15);
   const pk = L.park, cc = [0, pk.z1 + 7], Rc = 9;
   // (between the two lots the road runs as their shared aisle: surfaced across to both, so the lots open off it)
   pavement([[-pk.gap, pk.z0], [pk.gap, pk.z0], [pk.gap, pk.z1], [-pk.gap, pk.z1]], o.parkMat ?? roadMat, 0.0325, 12);
@@ -245,4 +251,39 @@ export function buildRoadsNew(o) {
   pavement([[fx - 1.3, z1 + 5], [fx + 1.3, z1 + 5], [fx + 1.3, L.park.z0 + 0.5], [fx - 1.3, L.park.z0 + 0.5]], conc, 0.036, 3);
   // piers in the median and on each verge
   for (const zp of [rz, edgeN - 1.5, edgeS + 1.5]) fob.add(new THREE.Mesh(new THREE.BoxGeometry(0.7, deckY, 0.7).translate(fx, deckY / 2, zp), conc));
+}
+
+/** The markings where a slip road leaves or joins the main road's eastbound (north) carriageway (the terminal loop's
+ *  two ends). The slip's outer edge line peels off the main road's edge line (it began 1.6 m outside it, a second line
+ *  beside it); its inner edge line starts only where it has left the carriageway (it began in the inner lane and ran
+ *  diagonally across both lanes); across the mouth the lane is marked by a broken line, short thick dashes; and the
+ *  gore, the wedge between the two roads before the kerbs meet, is filled with chevrons. */
+export function slipMarkings({ P, curve, L, offsetPts }) {
+  const rz = L.road.z, e = rz - 9.1, paved = rz - L.road.w / 2;
+  const inner = offsetPts(curve, -3.4, 1), outer = offsetPts(curve, 3.4, 1);
+  // which end is on the main road: the slip leaves from its start, or joins at its end
+  const startOn = curve.getPoint(0).z > curve.getPoint(1).z;
+  const along = (pts) => (startOn ? pts : [...pts].reverse());
+  const x0 = (startOn ? curve.getPoint(0) : curve.getPoint(1)).x, dir = startOn ? 1 : -1;   // dir: the way the slip runs off
+  // the outer line: eased from the main road's edge line onto its own, over the first 22 m
+  const o = along(outer);
+  let s0 = 0;
+  const eased = o.map((p, i) => { if (i) s0 += Math.hypot(p[0] - o[i - 1][0], p[1] - o[i - 1][1]); const t = Math.min(1, s0 / 22), k = t * t * (3 - 2 * t); return [p[0], e + (p[1] - e) * k]; });
+  P.poly('white', eased, 0.2);
+  // the inner line: only off the carriageway
+  const inn = along(inner).filter((p) => p[1] < e - 0.05);
+  P.poly('white', inn, 0.2);
+  const G = inn[0];   // the gore's tip, on the main road's edge line
+  // the main road's edge line round the mouth: solid up to the slip, the broken line across it, solid on from the gore
+  const [m0, m1] = startOn ? [x0 - 8, x0 + 34] : [x0 - 34, x0 + 8], a = Math.min(x0, G[0]), b = Math.max(x0, G[0]);
+  P.line('white', [m0, e], [a, e], 0.2); P.line('white', [b, e], [m1, e], 0.2);
+  P.dashed('white', [a, e], [b, e], 0.3, 1, 1);
+  // the chevrons: the wedge between the edge line and the inner line, up to where it meets the paved edge (the kerbs)
+  const zIn = (x) => { for (let i = 1; i < inn.length; i++) { const [ax, az] = inn[i - 1], [bx, bz] = inn[i]; if ((x - ax) * (x - bx) <= 0 && ax !== bx) return az + (bz - az) * (x - ax) / (bx - ax); } return null; };
+  for (let d = 2.2; ; d += 2.4) {
+    const x = G[0] + dir * d, z = zIn(x);
+    if (z === null || z < paved + 0.3) break;
+    const x2 = x - dir * Math.min(1.6, e - z), z2 = zIn(x2) ?? z;   // (slanting back toward oncoming traffic)
+    P.line('white', [x, e - 0.1], [x2, z2 + 0.15], 0.35);
+  }
 }

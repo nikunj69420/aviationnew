@@ -1967,7 +1967,7 @@ function buildRooms() {
   // workstations: two rows of three wide desks (1.6 m, a metre and a half apart), every one facing the boards on the
   // end wall, no partition between the rows and an open aisle down each side; each desk a monitor and keyboard, a
   // task chair pulled up to it, a laptop or a few papers on some. (The old layout, two rows facing each other across
-  // a low screen, is cut out of the lightmap bake: TEAM_OLD, loadBakedLobby.) All of it is lit live, kept out of the bake
+  // a low screen, is gone from the bake since it was re-made.) All of it is lit live, kept out of the bake
   const ws = new THREE.Group(); ws.userData.dynamic = true; scene.add(ws);
   for (const rz of [z1 + 5.0, z1 + 2.55]) for (const dx of [2.05, 4.35, 6.65]) {
     // Sand3D's pedestal desk (drawers on the user's side), else a plain one
@@ -2934,6 +2934,23 @@ function matSigOf(m) {
   let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619);
   return 'm' + (h >>> 0).toString(36);
 }
+// A two-sided surface (a partition wall is one plane, seen from both rooms) would share one patch of lightmap between
+// its faces, and the bake lights only the face it points at: the corridor would wear the room's light (the shadow of a
+// sign hung on the far side). So it's baked as two one-sided faces, the back one a millimetre behind, each with its own
+// light, and drawn one-sided (loadBakedLobby). Not glass (see-through), nor anything unlit or glowing (it keeps its own
+// material).
+const twoFaced = (m) => m.side === THREE.DoubleSide && !m.transparent && !m.isMeshBasicMaterial && !(m.emissive && m.emissiveIntensity > 0 && m.emissive.getHex() !== 0);
+function backFace(geo) {   // (non-indexed) the same triangles turned round, 1 mm behind
+  const b = geo.clone(), P = b.attributes.position, N = b.attributes.normal, U = b.attributes.uv;
+  const a = new THREE.Vector3(), c = new THREE.Vector3(), d = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < P.count; i += 3) {
+    a.fromBufferAttribute(P, i); c.fromBufferAttribute(P, i + 1); d.fromBufferAttribute(P, i + 2);
+    n.subVectors(c, a).cross(d.sub(a)).normalize().multiplyScalar(-0.001);
+    for (const A of [P, N, U]) for (let k = 0; k < A.itemSize; k++) { const t = A.array[(i + 1) * A.itemSize + k]; A.array[(i + 1) * A.itemSize + k] = A.array[(i + 2) * A.itemSize + k]; A.array[(i + 2) * A.itemSize + k] = t; }
+    for (let j = i; j < i + 3; j++) { P.setXYZ(j, P.getX(j) + n.x, P.getY(j) + n.y, P.getZ(j) + n.z); N.setXYZ(j, -N.getX(j), -N.getY(j), -N.getZ(j)); }
+  }
+  return b;
+}
 async function exportLobbyForBake(to = 'http://127.0.0.1:5199/lobby_src') {
   const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
   const g = new THREE.Group(), groups = new Map();
@@ -2943,12 +2960,53 @@ async function exportLobbyForBake(to = 'http://127.0.0.1:5199/lobby_src') {
     if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
     if (!geo.attributes.normal) geo.computeVertexNormals();
     floatGeometry(geo);
-    const key = matSig(o.material);
-    (groups.get(key) ?? groups.set(key, { mat: o.material, geos: [] }).get(key)).geos.push(geo.index ? geo.toNonIndexed() : geo);
+    const key = matSig(o.material), flat = geo.index ? geo.toNonIndexed() : geo;
+    (groups.get(key) ?? groups.set(key, { mat: o.material, geos: [] }).get(key)).geos.push(flat);
+    if (twoFaced(o.material)) groups.get(key).geos.push(backFace(flat));
   }
-  for (const [key, { mat, geos }] of groups) { const m = new THREE.Mesh(mergeGeometries(geos), mat); m.name = key; g.add(m); }
+  // (the exporter wants every texture's picture: wait for any still loading, and leave out one that never comes)
+  const MAPS = ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'];
+  const ready = (t) => { const i = t?.image; return !t || !!(i && (i.data || i.width > 0 || i.videoWidth > 0)); };
+  for (let t0 = performance.now(); performance.now() - t0 < 90000;) {
+    if ([...groups.values()].every(({ mat }) => MAPS.every((k) => ready(mat[k])))) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  for (const [key, { mat, geos }] of groups) {
+    let m2 = mat; const gone = MAPS.filter((k) => !ready(mat[k]));
+    if (gone.length) { m2 = mat.clone(); for (const k of gone) m2[k] = null; console.warn('bake export: no picture for', key, gone.join()); }
+    const m = new THREE.Mesh(mergeGeometries(geos), m2); m.name = key; g.add(m);
+  }
   const glb = await new GLTFExporter().parseAsync(g, { binary: true });
   await fetch(to, { method: 'POST', body: new Blob([glb]) });
+  // and everything else inside that isn't baked (the furniture, the props, the plants, the lift doors), as shadow
+  // casters only: it stays lit live, but in the bake it shades the floors, walls and ceilings round it (a desk's shadow
+  // on the carpet, a sofa's against the wall). Positions only, in one mesh; the lift car (it rides) and anything that
+  // casts no shadow live are left out
+  const inBake = new Set(lobbyStaticMeshes()), skip = new Set(), ob = new THREE.Box3(), im = new THREE.Matrix4(), occ = [];
+  LIFT_RIG.car?.traverse((n) => skip.add(n));
+  scene.updateMatrixWorld(true);
+  scene.traverse((o) => {
+    if (!o.isMesh || o.isSkinnedMesh || inBake.has(o) || skip.has(o) || o.userData.noCast || o.userData.blob) return;
+    for (let a = o; a; a = a.parent) if (!a.visible || a === AIRSIDE.root) return;
+    for (const mt of [].concat(o.material)) if (!mt || mt.visible === false || mt.transparent || mt.opacity < 1 || mt.colorWrite === false || mt.blending === THREE.AdditiveBlending) return;
+    ob.setFromObject(o);
+    if (ob.isEmpty() || ob.min.x < -13.8 || ob.max.x > 13.8 || ob.min.y < -0.2 || ob.max.y > 8.4 || ob.min.z < -27 || ob.max.z > 0.6) return;
+    const base = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    for (const k of Object.keys(base.attributes)) if (k !== 'position') base.deleteAttribute(k);
+    floatGeometry(base);
+    const n = o.isInstancedMesh ? o.count : 1;
+    for (let i = 0; i < n; i++) {
+      const gi = base.clone();
+      if (o.isInstancedMesh) { o.getMatrixAt(i, im); gi.applyMatrix4(im); }
+      gi.applyMatrix4(o.matrixWorld); occ.push(gi);
+    }
+  });
+  if (occ.length) {
+    const og = new THREE.Group(), om = new THREE.Mesh(mergeGeometries(occ), new THREE.MeshStandardMaterial({ color: 0x808080 }));
+    om.name = 'occluders'; og.add(om);
+    await fetch(to + '_occ', { method: 'POST', body: new Blob([await new GLTFExporter().parseAsync(og, { binary: true })]) });
+    console.info('bake export: occluders', occ.length, 'meshes,', (om.geometry.attributes.position.count / 3) | 0, 'triangles');
+  }
   // and the lights that shape the interior, for Blender to use: type, position, colour, intensity (candela), range
   const lights = [];
   scene.traverse((l) => {
@@ -2978,12 +3036,6 @@ function dropTriangles(geo, mw, test) {
 // the bake matches the interior it was made from: after the floor plan changed (founder's office, team office, lift,
 // first floor) it is stale until tools/bake_lobby.py runs again, and the live interior shows instead
 const LOBBY_BAKE_CURRENT = true;
-// the team office's old workstations, as baked (desks' screens and papers, the low screen between the facing rows, the
-// printer and filing cabinets): the room is laid out afresh (buildRooms), so they're cut from the bake; the two plants
-// in the corners stay
-const TEAM_OLD = new THREE.Box3(new THREE.Vector3(0.95, 0.03, ROOM.z1 + 0.3), new THREE.Vector3(7.05, 1.6, ROOM.z0 - 0.15));
-const TEAM_PLANTS = [[7.45, ROOM.z1 + 1.0], [7.45, ROOM.z0 - 0.7]], _tv = new THREE.Vector3(), _tb = new THREE.Box3();
-const inTeamOld = (x, y, z) => TEAM_OLD.containsPoint(_tv.set(x, y, z)) && !TEAM_PLANTS.some(([px, pz]) => Math.hypot(x - px, z - pz) < 0.8);
 async function loadBakedLobby() {
   if (!LOBBY_BAKE_CURRENT || BAKE_MODE === 'lobby') {   // (exporting a bake: the live interior and its lights)
     // no current bake: the interior's point and spot lights would go into every shader in the scene (and halve the
@@ -2993,7 +3045,7 @@ async function loadBakedLobby() {
   }
   let gl, lm;
   try {
-    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=1' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? 'tex/lobby_lightmap_new.webp?v=1' : 'tex/lobby_lightmap.webp?v=6')]);
+    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=4' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? 'tex/lobby_lightmap_new.webp?v=4' : 'tex/lobby_lightmap.webp?v=6')]);
   } catch (e) { console.warn('baked lobby: keeping the live interior', e); return false; }
   lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1; lm.flipY = false; lm.anisotropy = MAX_ANISO;
   const live = lobbyStaticMeshes(), byKey = new Map();
@@ -3007,15 +3059,15 @@ async function loadBakedLobby() {
     let key = null; for (let q = n; q && !key; q = q.parent) if (byKey.has(q.name)) key = q.name;
     if (!key) return;
     const src = byKey.get(key); matched.add(key);
-    const glows = src.emissive && src.emissiveIntensity > 0 && src.emissive.getHex() !== 0;
+    // (anything that glows, or is unlit to begin with (the founder's photo), keeps its own material: the bake gives an
+    //  unlit surface no light at all, and the lightmap would turn it black)
+    const glows = (src.emissive && src.emissiveIntensity > 0 && src.emissive.getHex() !== 0) || src.isMeshBasicMaterial;
     const mat = made.get(key) ?? made.set(key, glows ? src : new THREE.MeshBasicMaterial({
-      map: src.map ?? null, color: src.color ? src.color.clone() : new THREE.Color(1, 1, 1), side: src.side, alphaTest: src.alphaTest || 0,
+      map: src.map ?? null, color: src.color ? src.color.clone() : new THREE.Color(1, 1, 1), side: twoFaced(src) ? THREE.FrontSide : src.side, alphaTest: src.alphaTest || 0,
       lightMap: lm, lightMapIntensity: LOBBY_LM_MAX * 0.88, // a touch under the bake: the pale floor tiles otherwise read blown out
     })).get(key);
     let geo = n.geometry;
     if (key === matSig(M.poster)) geo = dropTriangles(geo, n.matrixWorld, (x, y, z) => z < ROOM.z0 - 0.2); // the rooms' old runway print: Room B's wall is the mentor's board now
-    if (!geo.boundingBox) geo.computeBoundingBox();
-    if (_tb.copy(geo.boundingBox).applyMatrix4(n.matrixWorld).intersectsBox(TEAM_OLD)) geo = dropTriangles(geo, n.matrixWorld, inTeamOld);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.userData.src = src;   // (the live material it stands for: finishInterior)
     n.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);

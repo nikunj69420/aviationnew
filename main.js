@@ -23,9 +23,52 @@ import { facadeFinish } from './facade.js';
 import { BitmapTextureLoader, initKTX2 } from './bitmaps.js';
 import { buildNewTerminal } from './terminal_new.js';
 import { buildHangarsNew, lightUp, CLEAR as HANGAR_CLEAR } from './hangars_new.js';
-import { buildRoadsNew, mouths as roadMouths, medianCuts, FOB_X } from './roads_new.js';
+import { buildRoadsNew, mouths as roadMouths, medianCuts, FOB_X, slipMarkings } from './roads_new.js';
+import { createFilm } from './film.js';
 
 const DEBUG = new URLSearchParams(location.search).has('debug');
+// ?record=N: film the intro for the video version (take N), frame by frame, at a fixed size, each frame posted to
+// tools/frame_receiver.py (port 5181); see recordTake. Each take salts the air traffic differently (which stand pushes
+// back, which airline flies which jet), so the takes show different aircraft.
+const REC = (() => {
+  const q = new URLSearchParams(location.search), take = q.get('record');
+  return take ? { take: Math.max(1, parseInt(take, 10) || 1), tag: take.replace(/\W/g, ''), w: +(q.get('w') || 1920), h: +(q.get('h') || 1080), fps: 30, cfps: 60, dt: 1 / 30, hold: 7, perSeg: 100,
+    only: q.get('only') || 'ac',
+    sink: q.get('sink') || 'http://localhost:5181' } : null;
+})();
+// The intro as video (film.js): the descent and the scroll's way in to reception were filmed from this scene
+// (?record=N), so a visit starts on a few megabytes of video instead of building the whole airport and town. The 3D
+// loads behind it (on a light device only when it's needed: airside) and takes over at reception, for the rooms and
+// airside. ?3d: the live scene all the way, as before.
+const FILM_WANTED = !REC && !/[?&](3d|bake)\b/.test(location.search) && !!document.createElement('video').canPlayType?.('video/mp4; codecs="avc1.640028"');
+const FILM_PORTRAIT = false;                                                 // (is there a portrait cut, for phones held upright)
+// the clip's shape and size for this screen: 720p where that's as sharp as the screen can show, else 1080p
+const FILM_SHAPE = (() => {
+  const W = innerWidth, H = innerHeight, portrait = FILM_PORTRAIT && H > W * 1.15;
+  const vw = portrait ? 1080 : 1920, vh = portrait ? 1920 : 1080, k = Math.max(W / vw, H / vh);
+  return { portrait, vw, vh, k, small: !portrait && k * (devicePixelRatio || 1) * 1.5 <= 1.15 };
+})();
+let FILM = null, FILM_LIVE = false, READY3D = false;
+// with the film, the way in is one way: once the walk reaches reception the scroll stays there (ARRIVED), and the film,
+// done with, is let go of once the 3D has the picture (FILM_DONE)
+let ARRIVED = false, FILM_DONE = false, FLYING = false, FLY_U = null;
+// The fly-in (the film's clip c, filmed at 60 fps): the route from the opening view to reception, a stretch of time
+// for each shot (seconds), through them without stopping (the scroll version eased to a halt at every one); u(t) is a
+// monotone cubic through the shots, from rest and to rest. The live 3D follows the same u while it plays.
+const FLY_SEGS = [2.2, 1.9, 1.5, 1.1, 0.85, 0.9], FLY_DUR = FLY_SEGS.reduce((a, b) => a + b, 0);
+const flyU = (() => {
+  const n = FLY_SEGS.length, T = [0], U = [0];
+  for (let i = 0; i < n; i++) { T.push(T[i] + FLY_SEGS[i]); U.push((i + 1) / n); }
+  const d = FLY_SEGS.map((h, i) => (U[i + 1] - U[i]) / h);
+  const m = [0, ...d.slice(1).map((di, i) => 2 / (1 / d[i] + 1 / di)), 0];   // (harmonic means: never overshoots)
+  return (t) => {
+    if (t <= 0) return 0; if (t >= T[n]) return 1;
+    let i = 0; while (t > T[i + 1]) i++;
+    const h = FLY_SEGS[i], s = (t - T[i]) / h, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * U[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * U[i + 1] + (s3 - s2) * h * m[i + 1];
+  };
+})();
+if (FILM_WANTED) for (const b of document.querySelectorAll('[data-go="overview"], [data-go="school"]')) b.remove();
 // the passenger terminal is built in code (terminal_new.js); ?terminal=old brings back the earlier terminal2 model
 const TERMINAL_NEW = new URLSearchParams(location.search).get('terminal') !== 'old';
 // the landside roads' layout (roads_new.js: crossroads, rounded mouths, crossings, signals, a foot overbridge); ?roads=old for the earlier one
@@ -90,6 +133,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: !HANDHELD, logarit
 let superSample = false, resReady = false;
 const pixelRatio = () => {
   const d = devicePixelRatio || 1;
+  if (REC) return 1;   // (recording: the frame's own size, set in fitCanvas)
   return HANDHELD ? 1 : Math.min(2, superSample && !LOW_MEM ? Math.max(d, 1.5) : d);
 };
 renderer.setPixelRatio(pixelRatio());
@@ -144,6 +188,7 @@ renderer.shadowMap.autoUpdate = false;
 sun.shadow.bias = -0.00025;
 sun.shadow.normalBias = 0.6;
 scene.add(sun, sun.target);
+hemi.layers.enable(1); sun.layers.enable(1);   // (lit indoors too, where the camera sees only layer 1: cullOutside)
 
 // ---------------------------------------------------------------- loading
 const manager = new THREE.LoadingManager();
@@ -163,7 +208,10 @@ try {
   ng.putImageData(id, 0, 0);
   document.getElementById('loader').style.setProperty('--grain', `url(${n.toDataURL()})`);
 } catch (e) { /* no grain */ }
-const streets = startStreets({ canvas: document.getElementById('streets'), mapUrl: 'data/streets_3d.json', ...INTRO_VIEW, eta: LOAD_ETA - performance.now() });
+// (with the film: the map at the clip's own scale as the screen shows it, cropped to cover, so its streets land on the
+// filmed ones; the 3D hand-over takes its height from the map's scale, so it matches either way)
+const MAP_RANGE = FILM_WANTED ? Math.max(innerWidth, innerHeight) * INTRO_VIEW.range / (Math.max(FILM_SHAPE.vw, FILM_SHAPE.vh) * FILM_SHAPE.k) : INTRO_VIEW.range;
+const streets = startStreets({ canvas: document.getElementById('streets'), mapUrl: 'data/streets_3d.json', ...INTRO_VIEW, range: MAP_RANGE, eta: FILM_WANTED ? 4500 : LOAD_ETA - performance.now() });
 // the loading screen's own read-out (index.html .loader__ui): runway edge lights that come on as it loads, and a figure.
 // It only ever moves forward (the stages report out of order now and then)
 if (streets) {
@@ -179,18 +227,24 @@ if (streets) {
     if (pct) pct.textContent = String(Math.round(v * 100));
   };
 }
-manager.onProgress = (url, done, total) => streets?.progress((done / total) * 0.45);
+manager.onProgress = (url, done, total) => { if (!FILM_WANTED) streets?.progress((done / total) * 0.45); };
 /** a stage of the build: report it and let a frame through, so the streets keep drawing */
 /** let the page breathe between loading steps without waiting for a frame: the loading screen draws in its own worker,
  *  so nothing on the page needs one, and a tab that's hidden or covered gets about one frame a second (the load would
  *  crawl if it waited on frames). After the hand-over, building in the background yields real frames (frameYield). */
 const nextTurn = () => new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
-const breathe = nextTurn;
+// (while the fly-in plays, the 3D's loading behind it waits: its warm-up held up the video's frames)
+// (and with the school loaded first, the rest of the world, built while the visitor is inside, waits while a walk
+// through the school plays: its building in between frames made the walk stutter)
+let WORLD_BEHIND = false;
+const quiet = () => FLYING || (WORLD_BEHIND && mode === 'moving');
+const flyGate = () => new Promise((r) => { const w = () => (quiet() ? setTimeout(w, 150) : r()); w(); });
+const breathe = () => (quiet() ? flyGate() : nextTurn());
 // (a frame where there is one; a covered window may get none, so never more than 60 ms)
-const frameYield = () => (document.hidden ? nextTurn() : Promise.race([new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), new Promise((r) => setTimeout(r, 60))]));
+const frameYield = () => (quiet() ? flyGate() : document.hidden ? nextTurn() : Promise.race([new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), new Promise((r) => setTimeout(r, 60))]));
 const T0 = performance.now(); let tLast = T0;
 const stage = (p, label = '') => {
-  streets?.progress(p);
+  if (!FILM_LIVE && !FILM) streets?.progress(p);
   if (DEBUG) { const now = performance.now(); (window.__loadLog ||= []).push(`${label} ${((now - T0) / 1000).toFixed(1)}s (+${((now - tLast) / 1000).toFixed(1)})`); console.log(`[load] ${label} at ${((now - T0) / 1000).toFixed(1)} s (+${((now - tLast) / 1000).toFixed(1)})`); tLast = now; }
   return breathe();
 };
@@ -989,7 +1043,8 @@ function calmNormals(mesh) {
   g.userData.calm = true;
 }
 /** the town's impostor photographs (impostors/manifest.json, made with ?bake=impostors), loaded with the models */
-const IMPOSTORS = BAKE_IMPOSTORS ? Promise.resolve(null) : fetch('impostors/manifest.json').then((r) => (r.ok ? r.json() : null)).then(async (man) => {
+let IMPOSTORS_P = null;
+const IMPOSTORS = () => (IMPOSTORS_P ??= BAKE_IMPOSTORS ? Promise.resolve(null) : fetch('impostors/manifest.json').then((r) => (r.ok ? r.json() : null)).then(async (man) => {
   if (!man) return null;
   const tl = new BitmapTextureLoader(), out = {};
   await Promise.all(Object.entries(man.types).filter(([t]) => TOWN_TYPES.includes(t)).map(async ([t, e]) => {   // (only the types the town is built from)
@@ -1002,10 +1057,65 @@ const IMPOSTORS = BAKE_IMPOSTORS ? Promise.resolve(null) : fetch('impostors/mani
     out[t] = { size: new THREE.Vector3(...e.size), faces };
   }));
   return out;
-}).catch((e) => { console.warn('impostors: photographing them live instead', e); return null; });
+}).catch((e) => { console.warn('impostors: photographing them live instead', e); return null; }));
 let PATH_PTS = [];   // the scroll camera's path where it runs low (buildShots): the town's real models go along it
 
-Promise.all(NAMES.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) => capTextures(g, TEX_MAX(n))).then((g) => (models[n] = g))))
+let LOAD3D = null, ready3D = null;
+// LITE: the 3D loaded behind the film. The film has flown the visitor in, and nobody goes back out, so the town isn't
+// built: plain blocks stand in its place (data/town_standin.json, the real town's every building and street), seen only
+// at a distance, from airside. Its building models and photographs aren't fetched at all.
+let LITE = false, TOWN_STANDIN_P = null, TOWN_STANDIN = null;
+const READY3D_P = new Promise((r) => { ready3D = r; });
+/** the 3D scene: loaded, built and warmed; with the film it takes over quietly, without the descent of its own */
+function load3D() {
+  if (LOAD3D) return LOAD3D;
+  LITE = FILM_LIVE;
+  if (LITE) TOWN_STANDIN_P = fetch('data/town_standin.json').then((r) => r.json()).catch((e) => { console.warn('town stand-in', e); return null; });
+  else IMPOSTORS();
+  if (DEBUG) (window.__loadLog ||= []).push(`3D LOAD START${LITE ? ' (lite: the town as blocks, the school first)' : ''} ${((performance.now() - T0) / 1000).toFixed(1)}s`);
+  if (LITE) return (LOAD3D = schoolFirst().catch((e) => console.error(e)));
+  return (LOAD3D = loadWorld());
+}
+/** the school on its own: built where it stands, its window view on (cullOutside: nothing else is drawn from inside) */
+async function buildSchool() {
+  const a = await buildAcademy({ renderer });
+  a.group.position.set(L.acad.x, 0.05, L.acad.z); // a step up off the ground plane, so its floors never fight it
+  scene.add(a.group);
+  LANDMARKS.push(a.group);
+  academy = a;
+  holdBackInterior();
+  if (!REC) loadWindowView();   // (the view through its glass, for when the camera is inside: cullOutside)
+}
+/** With the film (LITE): the school first, since it's all the visitor sees from reception (the glass shows the window
+ *  view), so its rooms open as soon as the fly-in lands; then the airport and the town, built while the visitor is
+ *  inside (waiting while a walk plays: quiet()), for airside (which waits for them: warmOutside) */
+let OUTSIDE = false, outsideReady = null, OUTSIDE_WARM = null, OUTSIDE_WARMED = false;
+const OUTSIDE_P = new Promise((r) => { outsideReady = r; });
+async function schoolFirst() {
+  buildShots();
+  await buildSchool();
+  stage(0.5, 'SCHOOL BUILT');
+  await warmGPU(academy.group, () => {}, breathe);   // (the film covers the page: bigger slices)
+  await loadWindowView();
+  camInit = false;
+  await warmDraw(null, breathe);
+  renderer.shadowMap.needsUpdate = true;
+  stage(0.7, 'SCHOOL WARM');
+  await warmInterior(true).catch((e) => console.error('interior', e));
+  stage(1, 'READY (THE SCHOOL)');
+  READY3D = true; ready3D();
+  setTimeout(prefetchSnapshots, 1500);
+  WORLD_BEHIND = true;
+  await loadWorld();
+  await nearLive().catch((e) => console.warn('near things', e));
+}
+/** airside: the world's first draws, once (behind the "opening the doors" note: a few seconds) */
+function warmOutside() {
+  return (OUTSIDE_WARM ??= OUTSIDE_P.then(() => warmDraw(null, frameYield)).then(() => { OUTSIDE_WARMED = true; }));
+}
+/** the airport, the town, the country round them */
+function loadWorld() {
+  return (Promise.all(NAMES.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) => capTextures(g, TEX_MAX(n))).then((g) => (models[n] = g))))
   .then(finishTownModels)
   .then(() => stage(0.45, 'MODELS LOADED'))
   .then(build)
@@ -1016,14 +1126,7 @@ Promise.all(NAMES.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) =>
     const early = compileSliced();
     await stage(0.82, 'COMPILE STARTED');
     // the school is built during the descent (it starts nearly 3 km up, too high to see it arrive): see behind()
-    DESCENT.push(async () => {
-      const a = await buildAcademy({ renderer });
-      a.group.position.set(L.acad.x, 0.05, L.acad.z); // a step up off the ground plane, so its floors never fight it
-      scene.add(a.group);
-      LANDMARKS.push(a.group);
-      academy = a;
-      holdBackInterior();
-    });
+    if (!academy) DESCENT.push(buildSchool);
     buildShots();
     // the town's buildings nearest the scroll's camera path, where it runs low, are drawn as their real models (fixed
     // once: nothing swaps as the camera moves)
@@ -1034,23 +1137,61 @@ Promise.all(NAMES.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) =>
     if (DEBUG) console.info('camera path: cleared', cleared, 'buildings; real models along it:', n);
     await stage(0.9, 'TEXTURES');
     await early;
-    await warmGPU();
+    await warmGPU(scene, undefined, WORLD_BEHIND ? frameYield : breathe);   // (the visitor inside: in small slices)
     await stage(0.96, 'GPU WARM');
     // the school, the grass and rocks, the far villages: built now, behind the loading screen (a second or two more),
     // so the camera's descent has the main thread to itself and runs smooth (built during it, it stuttered)
     await behind();
     await stage(0.99, 'BEHIND');
-    await handOver();
-    await DESCENT_DONE;
-    stage(1, 'HANDED OVER');
-    warmInterior().catch((e) => console.error('interior', e));
-    runLater().catch((e) => console.error('later', e));
-    // a room's own URL (#founder, #team, #dgca-classes, #self-study, #airside) goes straight there
-    const deep = Object.entries(SLUG).find(([, v]) => '#' + v === location.hash)?.[0];
-    if (deep) setTimeout(() => goTo(deep), 600);
+    // (recording: everything, the rest of the models included, is in place before the first frame is filmed)
+    if (REC) { await warmInterior().catch((e) => console.error('interior', e)); await runLater().catch((e) => console.error('later', e)); }
+    if (WORLD_BEHIND) {
+      LAMPS?.setOn(1);
+      stage(1, 'THE WORLD BUILT');
+      OUTSIDE = true; outsideReady();
+      runLater().catch((e) => console.error('later', e));
+      return;
+    }
+    if (FILM_LIVE) {
+      await quietHandOver();
+      await DESCENT_DONE;
+      stage(1, 'READY (FILM)');
+      // (the school's interior first: it's what the 3D is for now; the rest of the town after)
+      await warmInterior().catch((e) => console.error('interior', e));
+      READY3D = true; ready3D();
+      runLater().catch((e) => console.error('later', e));
+    } else {
+      await handOver();
+      await DESCENT_DONE;
+      stage(1, 'HANDED OVER');
+      READY3D = true; ready3D();
+      if (!REC) {
+        warmInterior().catch((e) => console.error('interior', e));
+        runLater().catch((e) => console.error('later', e));
+      }
+      deepLink();
+    }
     setTimeout(prefetchSnapshots, 1500);
   })
-  .catch((e) => { console.error(e); streets?.progress(1); });
+  .catch((e) => { console.error(e); streets?.progress(1); }));
+}
+// a room's own URL (#founder, #team, #dgca-classes, #self-study, #airside) goes straight there
+function deepLink() {
+  const deep = Object.entries(SLUG).find(([, v]) => '#' + v === location.hash)?.[0];
+  if (deep) setTimeout(() => goTo(deep), 600);
+}
+if (FILM_WANTED) {
+  FILM = createFilm({ after: canvas, small: FILM_SHAPE.small, portrait: FILM_SHAPE.portrait, onProgress: (f) => streets?.progress(f) });
+  filmHandOver().then(() => {
+    deepLink();
+    // the 3D behind the film, once its descent is over (the school and the airfield only: LITE)
+    setTimeout(load3D, 1200);
+  }).catch((e) => {
+    console.warn('film: the live scene instead', e);
+    FILM?.remove(); FILM = null; FILM_LIVE = false;
+    load3D();
+  });
+} else load3D();
 
 // ---- if the browser takes the GPU away (memory pressure, a driver reset) and doesn't give it back, reload once
 // rather than sit on a blank page
@@ -1129,7 +1270,8 @@ async function runLater() {
   const t0 = performance.now(), step = (s) => { if (DEBUG) window.__later = s; };
   step('loading');
   let got = 0;
-  await Promise.all(LATER_NAMES.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) => capTextures(g, TEX_MAX(n))).then((g) => { models[n] = g; step(`loaded ${++got}/${LATER_NAMES.length}`); })));
+  const names = LITE ? LATER_NAMES.filter((n) => !TOWN_MODELS.includes(n)) : LATER_NAMES;
+  await Promise.all(names.map((n) => gltfLoader.loadAsync(`models/${n}.glb`).then((g) => capTextures(g, TEX_MAX(n))).then((g) => { models[n] = g; step(`loaded ${++got}/${names.length}`); })));
   upgradeVehicleMaterials([...Object.keys(VEH), 'bus', 'stairtruck', 'cateringtruck', 'fueltruck', 'forklift']);
   finishSandVehicles();
   // first, the town's buildings along the camera's path become their real models (now the models are here)
@@ -1200,8 +1342,10 @@ function drawAlone(batch) {
   });
   renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
   renderer.shadowMap.needsUpdate = true;                  // (the shadow pass has its own first draws)
-  const t = performance.now();
+  const t = performance.now(), mask = camera.layers.mask;
+  camera.layers.mask = 1 | 2;                             // (the outside too while the camera is indoors: cullOutside)
   try { renderer.render(scene, camera); } finally {
+    camera.layers.mask = mask;
     renderer.setScissorTest(false);
     batch.forEach((o, i) => { o.visible = keep[i][0]; o.frustumCulled = keep[i][1]; });
     for (const p of lifted) p.visible = false;
@@ -1281,23 +1425,34 @@ function holdBackInterior() {
   for (const r of inner) { r.userData.wasVisible = r.visible; r.visible = false; }
   interiorHidden = true;
 }
-async function warmInterior() {
+// (fast: nothing else to wait for, the film covering the page (the school loaded first): the shaders all at once, the
+// textures and first draws in slices of a few tens of milliseconds rather than one a frame)
+async function warmInterior(fast = false) {
   if (!academy) { partBuilt(); return; }
   const t0 = performance.now(), roots = acadInterior();
   const shown = (r, f) => { const v = r.visible; r.visible = true; try { return f(); } finally { r.visible = v; } };
   // its shaders (most are the exterior's already), one part at a time
   const jobs = [];
-  for (const r of roots) { await nextDrawn(); jobs.push(shown(r, () => renderer.compileAsync(r, camera, scene)).catch(() => {})); }
+  for (const r of roots) { if (!fast) await nextDrawn(); jobs.push(shown(r, () => renderer.compileAsync(r, camera, scene)).catch(() => {})); }
   await Promise.all(jobs);
   // its textures, one a frame
-  for (const t of DEFERRED_TEX) { await nextDrawn(); renderer.initTexture(t); }
+  let ts = performance.now();
+  for (const t of DEFERRED_TEX) {
+    if (!fast) await nextDrawn();
+    renderer.initTexture(t);
+    if (fast && performance.now() - ts > 30) { await breathe(); ts = performance.now(); }
+  }
   DEFERRED_TEX.clear();
   // its first draws, in short batches
   const items = [];
   for (const r of roots) shown(r, () => r.traverseVisible((o) => { if (RENDERABLE(o)) items.push(o); }));
-  await warmDraw(items, nextDrawn);
+  await warmDraw(items, fast ? breathe : nextDrawn);
   // the furniture lit by its own room (academy.js captureProbes): a cube photograph of each baked room
   try { const n = await academy.captureProbes?.(scene, roots, nextDrawn); if (DEBUG) console.info('room probes:', n); } catch (e) { console.warn('room probes', e); }
+  // (lit by them, the furniture's shaders are new ones: compiled and first drawn now too, or they stalled the first
+  // frame at reception for a second)
+  await Promise.all(roots.map((r) => shown(r, () => renderer.compileAsync(r, camera, scene)).catch(() => {})));
+  await warmDraw(items, fast ? breathe : nextDrawn);
   partBuilt();
   if (DEBUG) (window.__loadLog ||= []).push(`  interior warm ${((performance.now() - t0) / 1000).toFixed(1)}s after the hand-over (${roots.length} parts, ${items.length} objects)`);
 }
@@ -1347,6 +1502,57 @@ function playIntro() {
     .fromTo(introEl.querySelector('.intro__cue'), { opacity: 0, y: -10 }, { opacity: 1, y: 0, duration: 0.8, ease: 'expo.out' }, 1.1);
 }
 
+// ---- the hand-over from the loading screen to the film (film.js): the descent's clip under the street map, the map's
+// ground fading and its lines dissolving onto the filmed streets exactly as onto the 3D ones (handOver)
+async function filmHandOver() {
+  const loader = document.getElementById('loader'), cv = document.getElementById('streets');
+  const man = await FILM.ready;                              // (and the page's own setup, the scroll's, is done by then)
+  lenis.stop(); window.scrollTo(0, 0);
+  if (DEBUG) (window.__loadLog ||= []).push(`FILM READY take ${man.take} ${man.shape} ${((performance.now() - T0) / 1000).toFixed(1)}s`);
+  if (document.hidden) await new Promise((r) => document.addEventListener('visibilitychange', r, { once: true }));
+  if (streets) {
+    const tilt = getComputedStyle(cv).transform;
+    cv.style.animation = 'none';
+    const flat = tilt && tilt !== 'none' && cv.animate ? cv.animate([{ transform: tilt }, { transform: 'none' }], { duration: 1100, easing: 'ease-in-out', fill: 'forwards' }).finished : null;
+    await Promise.all([streets.finish(), flat]);
+  }
+  FILM_LIVE = true;
+  loader.classList.add('is-handing');
+  const playing = await FILM.playDescent();
+  // (the opening view's cue is a button now: it flies in, the film's walk played through; there's no scrolling)
+  const cue = introEl?.querySelector('.intro__cue');
+  if (cue) {
+    cue.removeAttribute('aria-hidden');
+    cue.innerHTML = '<button type="button" class="intro__go" id="flyIn"><span>Fly in to the school</span><span class="intro__go-arrow" aria-hidden="true"></span></button>';
+    cue.querySelector('button').addEventListener('click', flyIn);
+  }
+  const done = () => { streets?.stop(); loader.classList.add('is-done'); };
+  if (!playing || !streets) { done(); playIntro(); return; }
+  const st = { f: 1 }, tl = gsap.timeline();
+  tl.to(st, { f: 0, duration: 2.0, ease: 'sine.inOut', onUpdate: () => streets.setFade(st.f) }, 0)
+    .to(cv, { opacity: 0, duration: 2.3, ease: 'sine.inOut' }, 1.5)
+    .call(playIntro, null, 6.3)
+    .call(done, null, man.descent);
+  await tl;
+}
+/** the fly-in: the film's walk from the opening view to reception, played through (the 3D follows it, unseen, and
+ *  takes the picture over for its last steps, as it did on the scroll) */
+function flyIn() {
+  if (FLYING || ARRIVED || !FILM_LIVE || mode !== 'walk') return;
+  FLYING = true;   // (the 3D's loading behind the film waits from now: flyGate)
+  // (the video starts once the page is idle: a step of that loading already under way finishes first)
+  const idle = (r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 350 }) : setTimeout(r, 120));
+  new Promise(idle).then(() => FILM.playWalk()).then((ok) => { if (!ok) { FLYING = false; state.p = smoothP = 1; } });   // (refused: straight there)
+}
+/** with the film: the 3D's first full frame paid behind it (no descent of its own: it's met at reception) */
+async function quietHandOver() {
+  LAMPS?.setOn(1);
+  camInit = false;
+  await warmDraw();
+  renderer.compile(scene, camera);
+  renderer.shadowMap.needsUpdate = true;
+}
+
 // ---- the hand-over from the loading screen to the 3D city
 const intro = { pos: new THREE.Vector3(), look: new THREE.Vector3(), q: new THREE.Quaternion() };
 const _bank = new THREE.Quaternion(), _zAxis = new THREE.Vector3(0, 0, 1);
@@ -1360,7 +1566,10 @@ async function handOver() {
   // everything that costs time is done first, while the street map is still drawing: the pose the descent starts
   // from, the first full frame (geometry uploads, shadow maps), the clouds, the bloom's first use; then the map's
   // closing flourish, and the moment it's done the transition starts (it used to sit finished while these ran)
-  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), Hc = innerHeight / (2 * streets.scale * tanV);
+  if (REC) fitCanvas();
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  // (recording: the height for a frame of the recorded size, as streets.scale would give for a window that size)
+  const Hc = REC ? REC.h * INTRO_VIEW.range / (Math.max(REC.w, REC.h) * tanV) : innerHeight / (2 * streets.scale * tanV);
   const [cx, cz] = INTRO_VIEW.centre;
   intro.pos.set(cx, Hc, cz); intro.look.set(cx, 0, cz - 0.01);
   const fog0 = { near: scene.fog.near, far: scene.fog.far };
@@ -1429,6 +1638,7 @@ async function handOver() {
       scene.fog.near = THREE.MathUtils.lerp(4e4, fog0.near, f); scene.fog.far = THREE.MathUtils.lerp(8e4, fog0.far, f);
     } }, 2.3);
   tl.call(playIntro, null, 6.3);   // (the overlay comes in as the camera settles)
+  if (REC) { renderer.setAnimationLoop(null); tl.pause(0); recordTake(tl); }   // (the recorder steps it, frame by frame)
   await tl;
   scene.fog.near = fog0.near; scene.fog.far = fog0.far;
   intro.look.copy(l1);
@@ -1540,7 +1750,8 @@ async function build() {
   schoolGrounds(M);
   // the real streets east of Delhi IGI (OpenStreetMap, see tools/osm_to_city.py), for the city south of the airport
   CITY_MAP = await MAP_PROMISE;
-  IMPOSTOR_SET = await IMPOSTORS;
+  IMPOSTOR_SET = LITE ? null : await IMPOSTORS();
+  if (LITE) TOWN_STANDIN = await TOWN_STANDIN_P;
   await stage(0.68, 'CITY');
   buildCity(M, P);
   // the country beyond the city, out to the haze: fields, villages, satellite towns, trees (outskirts.js)
@@ -2454,9 +2665,9 @@ function airTraffic(M) {
 
   // four airliners: three on stands, one in the air; each cycle a stand is picked at random, its aircraft departs,
   // the airborne one lands and takes the stand that was freed, and the one that left becomes the next arrival
-  const jets = [0, 1, 2, 3].map((k) => livery(place(fit(M('b738'), 'x', AC_LEN, Math.PI / 2), 0, 0), [0, 2, 3, 1][k]));
+  const jets = [0, 1, 2, 3].map((k) => livery(place(fit(M('b738'), 'x', AC_LEN, Math.PI / 2), 0, 0), [0, 2, 3, 1][(k + (REC ? REC.take - 1 : 0)) % 4]));   // (each recorded take: the airlines on other jets)
   // (salted per visit: with a fixed sequence, every reload pushed back the same stand's aircraft first)
-  const SALT = (Math.random() * 1e6) | 0;
+  const SALT = REC ? REC.take * 7919 : (Math.random() * 1e6) | 0;
   const pick = (c) => (Math.imul(c + SALT, 2654435761) >>> 0) % 3;
   let cached = -1, occ = null, airborne = null;
   const stateFor = (k) => {
@@ -3287,7 +3498,11 @@ function buildLandside(M, P) {
   const slipIn = line3([[-128, rz - LANE.outer], [-104, rz - LANE.outer - 3], [-90, rz - LANE.outer - 11], [-80, L.kerb.z1 + 1], [-64, L.kerb.z1 - 3]]);
   const slipOut = line3([[64, L.kerb.z1 - 3], [80, L.kerb.z1 + 1], [90, rz - LANE.outer - 11], [104, rz - LANE.outer - 3], [128, rz - LANE.outer]]);
   const onMain = (_x, z) => z > rz - 12.5;                       // no kerb where a slip still runs on the main road
-  for (const c of [slipIn, slipOut]) { curveLine(P, c, 3.4, { w: 0.2 }); curveLine(P, c, -3.4, { w: 0.2 }); kerbAlong(c, 3.9, onMain); kerbAlong(c, -3.9, onMain); }
+  for (const c of [slipIn, slipOut]) {
+    if (ROADS_NEW) slipMarkings({ P, curve: c, L, offsetPts });   // (the diverge and merge marked as such: roads_new.js)
+    else { curveLine(P, c, 3.4, { w: 0.2 }); curveLine(P, c, -3.4, { w: 0.2 }); }
+    kerbAlong(c, 3.9, onMain); kerbAlong(c, -3.9, onMain);
+  }
   kerbAlong(line3([[-70, L.kerb.z0 - 0.3], [70, L.kerb.z0 - 0.3]]), 0);
   kerbAlong(line3([[-64, L.kerb.z1 + 0.3], [64, L.kerb.z1 + 0.3]]), 0);
   // the forecourt: paving from the terminal's doors to the kerb, and a paved island between the kerb and the main road
@@ -3300,7 +3515,8 @@ function buildLandside(M, P) {
   // ---- the big car park south of the road, its access road curving in from the westbound carriageway
   area(pk.x0, -pk.gap, pk.z0, pk.z1, MAT.park, 0.032, 12);
   area(pk.gap, pk.x1, pk.z0, pk.z1, MAT.park, 0.032, 12);
-  const pkIn = line3([[-30, rz + LANE.outer], [-10, rz + 12], [0, rz + 18], [0, pk.z1 + 8]]);   // between the two lots
+  const pkIn = ROADS_NEW ? line3([[0, rz + L.road.w / 2], [0, pk.z1 + 8]])   // (the newer layout: square to the main road, roads_new.js)
+    : line3([[-30, rz + LANE.outer], [-10, rz + 12], [0, rz + 18], [0, pk.z1 + 8]]);   // between the two lots
   roadStrip(pkIn, 8, MAT.highway, 0.033);
   // (the newer layout leaves the lots open to it: the cars drive in off it, which kerbs the length of it stopped)
   const pkKerb = (_x, z) => z < rz + 12.5 || (ROADS_NEW && z > pk.z0 + 1 && z < pk.z1 - 1);
@@ -3571,7 +3787,7 @@ function roadSigns() {
 /** Hotels and landmark blocks at full detail near the airport, then every plot of a street grid filled with one of
  *  the building models at its real height, instanced: the 6k-triangle LOD within ~800 m, the 900-triangle one beyond.
  *  The odd plot stays open (a park, with trees). */
-let CITY_MAP = null, IMPOSTOR_SET = null;
+let CITY_MAP = null, IMPOSTOR_SET = null, TOWN_TREES = [];
 function buildCity(M, P) {
   const rz = L.road.z;
   // (a spot is free for a roadside block when no real street of the map passes within r of it)
@@ -3677,6 +3893,8 @@ function buildCity(M, P) {
   urban.customProgramCacheKey = () => 'urban-ground-3';
   const T = TOWN_BOUNDS;   // (the town and its fringe, town.js; the country beyond is outskirts.js)
   for (const [x0, x1, z0, z1] of [[T.x0, T.x1, fence.z1, T.z1], [T.x0, T.x1, T.z0, fence.z0], [T.x0, fence.x0, fence.z0, fence.z1], [fence.x1, T.x1, fence.z0, fence.z1]]) area(x0, x1, z0, z1, urban, 0.015, 14);
+  if (LITE) { buildTownStandIn(TOWN_STANDIN); return; }
+  const trees0 = treeSpots.length;
 
   // the blocks, streets, parks, football grounds and lakes (city.js)
   const city = buildCityBlocks({
@@ -3708,7 +3926,86 @@ function buildCity(M, P) {
     quiet, inView: inOpeningView,
   });
   if (DEBUG) window.__city = city;
+  TOWN_TREES = treeSpots.slice(trees0).map(([x, z, palm]) => [Math.round(x * 10) / 10, Math.round(z * 10) / 10, palm ? 1 : 0]);
   TOWN_CITY = city;   // (its buildings along the camera's path become real models once the path exists: buildShots)
+}
+
+/** LITE: the town as the film showed it, in plain blocks: every building where it stood, at its height and in its
+ *  colour (one instanced box, the windows drawn by the shader from where each face stands), its streets (one mesh), its
+ *  trees and lakes. A few hundred kilobytes instead of the building models and their photographs; from airside it's
+ *  a kilometre off, beyond the terminal and the fence. */
+function buildTownStandIn(d) {
+  TOWN_CITY = { roadNet: [], footprints: () => [], clearPath: () => 0, fixReal: () => 0, attachReal: () => false };
+  if (!d) return;
+  const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, envMapIntensity: 0.4 });
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+varying vec3 vSW, vSN;`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        {
+          mat4 im = modelMatrix;
+          #ifdef USE_INSTANCING
+            im = modelMatrix * instanceMatrix;
+          #endif
+          vSW = (im * vec4(transformed, 1.0)).xyz; vSN = mat3(im) * objectNormal;
+        }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vSW, vSN;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 n = normalize(vSN);
+          if (abs(n.y) < 0.5) {
+            // a window in every bay (3.4 m) of every floor (3.1 m) from the first up; far off, where they'd shimmer,
+            // their average tone instead
+            vec2 t = normalize(vec2(-n.z, n.x));
+            float u = dot(vSW.xz, t) / 3.4, v = vSW.y / 3.1;
+            vec2 f = fract(vec2(u, v));
+            float win = step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.78) * step(1.0, vSW.y);
+            float k = mix(win, 0.27, smoothstep(0.2, 0.6, max(fwidth(u), fwidth(v))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.19, 0.23), k * 0.62);
+          } else diffuseColor.rgb *= 0.82;   // (the roofs a shade darker than the walls)
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'town-standin-1';
+  const B = d.buildings, m = new THREE.InstancedMesh(geo, mat, B.length);
+  const mx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
+  B.forEach(([x, z, yaw, w, dp, h, col], i) => {
+    m.setMatrixAt(i, mx.compose(p.set(x, 0, z), q.setFromEuler(e.set(0, yaw, 0)), sc.set(w, h, dp)));
+    m.setColorAt(i, c.setHex(col));
+  });
+  m.castShadow = true; m.receiveShadow = true; m.userData.noCull = true;
+  scene.add(m);
+  // the streets, one mesh: each a strip of its width along its line (as roadStrip lays them)
+  const pos = [], uv = [], idx = [];
+  for (const r of d.roads) {
+    const w = r[0], pts = []; for (let k = 1; k < r.length; k += 2) pts.push([r[k], r[k + 1]]);
+    if (pts.length < 2) continue;
+    TOWN_CITY.roadNet.push([pts, w, 'road']);
+    let s = 0;
+    pts.forEach(([x, z], i) => {
+      const [ax, az] = pts[Math.max(0, i - 1)], [bx, bz] = pts[Math.min(pts.length - 1, i + 1)];
+      let nx = -(bz - az), nz = bx - ax; const l = Math.hypot(nx, nz) || 1; nx /= l; nz /= l;
+      if (i) s += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]);
+      const base = pos.length / 3;
+      pos.push(x + nx * w / 2, 0.03, z + nz * w / 2, x - nx * w / 2, 0.03, z - nz * w / 2);
+      uv.push(0, s / 10, w / 10, s / 10);
+      if (i) idx.push(base - 2, base - 1, base, base - 1, base + 1, base);
+    });
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setIndex(idx);
+  const roads = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x5d5c5a, roughness: 0.95, side: THREE.DoubleSide }));
+  roads.receiveShadow = true; roads.userData.noCull = true;
+  scene.add(roads);
+  // its lakes and its trees
+  const water = new THREE.MeshPhysicalMaterial({ color: 0x2c4f63, roughness: 0.08, metalness: 0.1, clearcoat: 1, envMapIntensity: 1.2 });
+  for (const [x, z, r] of d.water ?? []) { const w = new THREE.Mesh(new THREE.CircleGeometry(r, 40).rotateX(-Math.PI / 2), water); w.position.set(x, 0.05, z); scene.add(w); }
+  for (const [x, z, palm] of d.trees ?? []) tree(x, z, !!palm);
+  if (DEBUG) console.info('town stand-in:', B.length, 'blocks,', d.roads.length, 'streets,', (d.trees ?? []).length, 'trees');
 }
 
 // ---------------------------------------------------------------- camera shots (one per <section class="shot">)
@@ -3729,7 +4026,7 @@ const SHOTS = {
   reception:     { p: A(0, 1.62, -4.3),   t: A(0, 1.4, -8.8) },
 };
 let STREETS_FINISHED = null;
-let posCurve = null, tgtCurve = null, segs = 1, TOWN_CITY = null, LAMPS = null, BIRDS = null, CLOUDS = null;
+let posCurve = null, tgtCurve = null, segs = Math.max(1, document.querySelectorAll('.shot').length - 1), TOWN_CITY = null, LAMPS = null, BIRDS = null, CLOUDS = null;
 function buildShots() {
   const order = [...document.querySelectorAll('.shot')].map((s) => SHOTS[s.dataset.shot]);
   posCurve = new THREE.CatmullRomCurve3(order.map((s) => new THREE.Vector3(...s.p)), false, 'centripetal');
@@ -3776,8 +4073,7 @@ const CARDS = {
       { label: 'Control tower', pos: [L.tower.x - 6, 55, L.tower.z - 8], look: [-300, 0, L.rwy.z] },
       { label: 'Cargo terminal', pos: [620, 40, -220], look: [470, 5, -20] },
       { label: 'Hangars', pos: [-190, 30, -220], look: [-283, 8, -70] },
-    ],
-    rides: [{ label: 'Trainer circuit', follow: 'trainer' }, { label: 'Airliner departure', follow: 'departure' }] },
+    ] },
 };
 // hover labels airside: [x, y, z, name, what it is]
 const PLACES = () => [
@@ -3811,10 +4107,13 @@ function startVisit(id) {
   mode = 'moving'; activeRoom = id;
   setHover(null); lenis.stop(); html.classList.add('in-room');
 }
-function endVisit() { if (screenFaces[activeRoom]) screenFaces[activeRoom].visible = false; mode = 'walk'; roomTl = null; activeRoom = null; html.classList.remove('in-room'); lenis.start(); }
+function endVisit() { if (screenFaces[activeRoom]) screenFaces[activeRoom].visible = false; mode = 'walk'; roomTl = null; activeRoom = null; html.classList.remove('in-room'); if (!ARRIVED) lenis.start(); }
 
 async function enterRoom(id) {
-  if (mode !== 'walk' || !academy) return;
+  if (mode !== 'walk') return;
+  if (FILM_LIVE && !READY3D) return filmRoom(id);
+  if (!academy) return;
+  if (id === 'C' && LITE && !OUTSIDE_WARMED) return filmRoom('C', warmOutside());
   if (id === 'C') return enterAirside();
   if (!ROOMS[id]) return;
   startVisit(id);
@@ -3959,6 +4258,7 @@ async function dressScreen(id) {
   if (!face) {
     face = screenFaces[id] = new THREE.Mesh(new THREE.PlaneGeometry(sc.w, sc.h), new THREE.MeshBasicMaterial({ toneMapped: false, fog: false }));
     face.position.copy(center).addScaledVector(n, 0.006); face.lookAt(center.clone().addScaledVector(n, 2));
+    face.layers.enable(1);   // (drawn indoors: cullOutside)
     scene.add(face);
   }
   face.material.map?.dispose(); face.material.map = tex; face.material.needsUpdate = true; face.visible = true;
@@ -3995,6 +4295,21 @@ function leaveRoom() {
   const back = () => roomTl.timeScale(1.4).reverse();
   if (roomCam.pos.distanceTo(endPos) < 1) return back();
   flyTo(endPos, endLook, back);
+}
+
+/** a room chosen before the 3D is here (it loads behind the film): a word that it's coming, then the walk in */
+let filmWait = null;
+function filmRoom(id, until = READY3D_P) {
+  if (filmWait) return;
+  filmWait = Object.assign(document.createElement('div'), { className: 'film-wait glass', role: 'status', textContent: id === 'C' ? 'Opening the airside doors\u2026' : 'Opening the door\u2026' });
+  document.body.append(filmWait);
+  requestAnimationFrame(() => filmWait?.classList.add('is-on'));
+  load3D();
+  until.then(() => {
+    filmWait.remove(); filmWait = null;
+    // (the film fades off the same view first)
+    setTimeout(() => { if (mode === 'walk' && smoothP > 1 - 0.4 / segs) enterRoom(id); }, 650);
+  });
 }
 
 /** door C: down the corridor, out of the back doors and up over the school's ramp */
@@ -4150,7 +4465,7 @@ function goTo(where) {
   const shots = [...document.querySelectorAll('.shot')].map((el) => el.dataset.shot);
   const name = { overview: 'overview', school: 'academy-street', lobby: 'reception' }[where] ?? 'reception';
   const max = document.documentElement.scrollHeight - innerHeight;
-  lenis.scrollTo(max * shots.indexOf(name) / (shots.length - 1), { duration: 2.2 });
+  if (FILM_LIVE) flyIn(); else if (!ARRIVED) lenis.scrollTo(max * shots.indexOf(name) / (shots.length - 1), { duration: 2.2 });
   if (/^[ABCDS]$/.test(where)) { const wait = () => (smoothP > 0.995 ? enterRoom(where) : setTimeout(wait, 150)); setTimeout(wait, 400); }
 }
 document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) goTo(g.dataset.go); });
@@ -4175,7 +4490,7 @@ gsap.ticker.lagSmoothing(0);
 const state = { p: 0 };
 ScrollTrigger.create({
   trigger: '#story', start: 'top top', end: 'bottom bottom', scrub: 1.2,
-  onUpdate: (self) => { state.p = self.progress; },
+  onUpdate: (self) => { if (!FILM_WANTED) state.p = self.progress; },   // (with the film, the fly-in button sets it)
 });
 const dbg = document.getElementById('debug');
 if (DEBUG) {
@@ -4185,6 +4500,15 @@ if (DEBUG) {
     view(p, t) { mode = 'moving'; roomCam.pos.set(...p); roomCam.look.set(...t); }, // park the camera anywhere
     walk() { mode = 'walk'; },
     setTime(t) { elapsed = t; },
+    // the town as the stand-in has it (data/town_standin.json): with tools/frame_receiver.py running, from a full
+    // (?3d) load: __dbg.saveTown(), then copy the file from the receiver's folder into data/
+    async saveTown(sink = 'http://localhost:5181') {
+      const t = TOWN_CITY?.standIn?.(); if (!t) return 'no town (a ?3d load builds it)';
+      const body = JSON.stringify({ v: 1, ...t, trees: TOWN_TREES });
+      await fetch(`${sink}/file?name=town_standin.json`, { method: 'POST', body });
+      return `${t.buildings.length} buildings, ${t.roads.length} streets, ${t.water.length} lakes, ${TOWN_TREES.length} trees, ${(body.length / 1024) | 0} KB`;
+    },
+    bakeWindows, get indoors() { return indoors; },
     streetNet,                                                                     // the loading map's data, live                                                   // jump the traffic's clock (s)
   };
 }
@@ -4195,7 +4519,7 @@ const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), local = new TH
 let smoothP = 0, elapsed = 0, entranceOpen = 0, exitOpen = 0, camInit = false;
 const sPos = new THREE.Vector3(), sTgt = new THREE.Vector3();
 let interiorHidden = false, ACAD_INTERIOR = null, frameNo = 0;
-const _shC = new THREE.Vector3(), _shT = new THREE.Vector3(), _shX = new THREE.Vector3(), _shY = new THREE.Vector3();   // (the shadow box's centre)
+const _shLast = new THREE.Vector3(), _shC = new THREE.Vector3(), _shT = new THREE.Vector3(), _shX = new THREE.Vector3(), _shY = new THREE.Vector3();   // (the shadow box's centre)
 // Supersampling, decided from the frame rate: frames timed over three seconds once the load is over; on while they
 // average under 20 ms, and then kept for the visit (switched off again, the picture went visibly softer). Not on a screen already at 1.5x or more, a handheld or a light device. (A frame over 200 ms is a hidden or
 // stalled tab: not counted.)
@@ -4218,7 +4542,7 @@ const CULL = { list: [], i: 0, scanAt: 0, off: new Set() };
 const _cullC = new THREE.Vector3();
 function detailCull() {
   if (mode === 'room') {                           // (in a room: everything, as it was)
-    if (CULL.off.size) { for (const m of CULL.off) m.layers.set(0); CULL.off.clear(); }
+    if (CULL.off.size) { for (const m of CULL.off) m.layers.mask = (m.userData.lm ?? 1) | (m.userData.inside ? 2 : 0); CULL.off.clear(); }
     return;
   }
   if (elapsed > CULL.scanAt) {
@@ -4232,22 +4556,249 @@ function detailCull() {
   }
   const N = CULL.list.length; if (!N) return;
   const f = (renderer.domElement.height / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), cpx = 2.5;
-  for (let k = Math.min(N, 900); k > 0; k--) {
+  for (let k = REC ? N : Math.min(N, 900); k > 0; k--) {
     const o = CULL.list[CULL.i++ % N];
     _cullC.copy(o.geometry.boundingSphere.center).applyMatrix4(o.matrixWorld);
     const px = o.userData.cullR * f / Math.max(1, _cullC.distanceTo(camera.position)), off = CULL.off.has(o);
-    if (!off && px < cpx) { o.layers.set(31); CULL.off.add(o); }
-    else if (off && px > cpx + 0.5) { o.layers.set(0); CULL.off.delete(o); }
+    if (!off && px < cpx) { o.userData.lm = o.layers.mask; o.layers.set(31); CULL.off.add(o); }
+    else if (off && px > cpx + 0.5) { o.layers.mask = (o.userData.lm ?? 1) | (o.userData.inside ? 2 : 0); CULL.off.delete(o); }
   }
 }
+// ---- inside the school the world beyond its grounds isn't drawn: at reception it was 95% of the triangles (6.2
+// million, 15 fps; without it 274 thousand, 41 fps). The camera sees only layer 1 there: the school, its lights, what
+// stands within NEAR metres of it (the grounds, the car park, the trees outside the windows: drawn as ever, sharp and
+// in their place), and beyond them a photograph of the rest from each floor (data/windows/, baked without the near
+// things: __dbg.bakeWindows). The photograph is laid on a shell round the building whose floor is the ground itself, so
+// the roads and fields outside move as they should as you walk; what stands up far off is laid on its dome, 160 m out.
+// (A big instanced set that runs past the school, the trees of the whole town, is drawn indoors as a copy of only its
+// near instances.)
+const INSIDE = 1;
+const WIN_BOX = { x: 13.8, z0: 0.3, z1: -22.9, y: 9.6 };              // the building in its own space (academy.js FF)
+const WIN_SPOTS = { g: [0, 1.7, -3], f: [0, 6.0, -6] };                // where each floor's view is photographed from
+const NEAR = 90;                                                       // (m from the building's middle)
+// (the front, where the glass is, the sharpest; behind, only door C looks out; straight down is the school's own floor)
+const WIN_FACES = [['px', [1, 0, 0], [0, 1, 0], 1536], ['nx', [-1, 0, 0], [0, 1, 0], 1536], ['py', [0, 1, 0], [0, 0, -1], 512],
+  ['ny', [0, -1, 0], [0, 0, 1], 256], ['pz', [0, 0, 1], [0, 1, 0], 2048], ['nz', [0, 0, -1], [0, 1, 0], 1024]];
+const WIN_V = 4;
+const WIN_BASIS = WIN_FACES.map(([, d, u]) => {   // each photograph's camera: its right, up and forward
+  const c = new THREE.PerspectiveCamera(90, 1, 0.1, 10); c.up.set(...u); c.lookAt(...d); c.updateMatrixWorld();
+  const e = c.matrixWorld.elements;
+  return { x: new THREE.Vector3(e[0], e[1], e[2]), y: new THREE.Vector3(e[4], e[5], e[6]), d: new THREE.Vector3(...d) };
+});
+const WIN_C = new THREE.Vector3(L.acad.x, 3, L.acad.z - 10);
+const winSpot = (k) => new THREE.Vector3(L.acad.x + WIN_SPOTS[k][0], 0.05 + WIN_SPOTS[k][1], L.acad.z + WIN_SPOTS[k][2]);
+let WINDOW_VIEW = null, WINDOW_VIEW_P = null, WIN_MATS = {}, indoors = false, insideTag = 0, BAKING = false;
+function windowMaterial(faces, spot) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uC: { value: spot }, uD: { value: WIN_BASIS.map((b) => b.d) }, uX: { value: WIN_BASIS.map((b) => b.x) }, uY: { value: WIN_BASIS.map((b) => b.y) },
+      f0: { value: faces[0] }, f1: { value: faces[1] }, f2: { value: faces[2] }, f3: { value: faces[3] }, f4: { value: faces[4] }, f5: { value: faces[5] },
+    },
+    vertexShader: `varying vec3 vW;
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `uniform vec3 uC; uniform vec3 uD[6]; uniform vec3 uX[6]; uniform vec3 uY[6];
+      uniform sampler2D f0; uniform sampler2D f1; uniform sampler2D f2; uniform sampler2D f3; uniform sampler2D f4; uniform sampler2D f5;
+      varying vec3 vW;
+      void main() {
+        // which photograph (px nx py ny pz nz): as weights, no loops or branches (Windows' shader compiler spent a
+        // minute and a half on the looped, branching version)
+        vec3 d = normalize(vW - uC), a = abs(d);
+        float sx = step(a.y, a.x) * step(a.z, a.x), sy = (1.0 - sx) * step(a.z, a.y), sz = 1.0 - sx - sy;
+        float w0 = sx * step(0.0, d.x), w1 = sx - w0, w2 = sy * step(0.0, d.y), w3 = sy - w2, w4 = sz * step(0.0, d.z), w5 = sz - w4;
+        vec3 D = w0 * uD[0] + w1 * uD[1] + w2 * uD[2] + w3 * uD[3] + w4 * uD[4] + w5 * uD[5];
+        vec3 X = w0 * uX[0] + w1 * uX[1] + w2 * uX[2] + w3 * uX[3] + w4 * uX[4] + w5 * uX[5];
+        vec3 Y = w0 * uY[0] + w1 * uY[1] + w2 * uY[2] + w3 * uY[3] + w4 * uY[4] + w5 * uY[5];
+        vec2 uv = 0.5 + 0.5 * vec2(dot(d, X), dot(d, Y)) / dot(d, D);
+        vec2 gx = dFdx(uv), gy = dFdy(uv);
+        float seam = step(0.01, max(dot(gx, gx), dot(gy, gy)));   // (where two photographs meet: no blur from the jump)
+        gx *= 1.0 - seam; gy *= 1.0 - seam;
+        vec3 c = w0 * textureGrad(f0, uv, gx, gy).rgb + w1 * textureGrad(f1, uv, gx, gy).rgb + w2 * textureGrad(f2, uv, gx, gy).rgb
+          + w3 * textureGrad(f3, uv, gx, gy).rgb + w4 * textureGrad(f4, uv, gx, gy).rgb + w5 * textureGrad(f5, uv, gx, gy).rgb;
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.DoubleSide, fog: false, toneMapped: false,   // (the photographs are the finished picture already)
+  });
+}
+/** One set of photographs: 'full' (everything but the school: what the windows show while the world beyond is still
+ *  loading, with the school loaded first) or 'far' (without the near things, once they're drawn live: nearLive) */
+async function windowSet(set) {
+  const tl = new BitmapTextureLoader();
+  const floor = (k) => Promise.all(WIN_FACES.map(([n]) => tl.loadAsync(`data/windows/${set}/${k}_${n}.jpg?v=${WIN_V}`).then((t) => {
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
+  })));
+  const [g, f] = await Promise.all([floor('g'), floor('f')]);
+  const mats = { g: windowMaterial(g, winSpot('g')), f: windowMaterial(f, winSpot('f')), tex: [...g, ...f] };
+  for (const t of mats.tex) { renderer.initTexture(t); await breathe(); }
+  return mats;
+}
+let WIN_SET = 'far', NEAR_LIVE = false;
+/** the photographs (once the school is built): the shell, on layer 1 only, so only the indoor camera draws it */
+function loadWindowView() {
+  return (WINDOW_VIEW_P ??= (async () => {
+    // (the world built first, without the film: its near things are ready to draw from the start)
+    WIN_SET = LITE ? 'full' : 'far'; NEAR_LIVE = !LITE;
+    WIN_MATS = { [WIN_SET]: await windowSet(WIN_SET) };
+    const M = WIN_MATS[WIN_SET], R = 160, shell = new THREE.Group();
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 32), M.g);
+    const ground = new THREE.Mesh(new THREE.CircleGeometry(R * 0.995, 96).rotateX(-Math.PI / 2).translate(0, -0.08, 0), M.g);   // (under the lawns and paths drawn live)
+    shell.add(dome, ground);
+    shell.position.set(WIN_C.x, 0, WIN_C.z);
+    shell.traverse((o) => { o.layers.set(INSIDE); o.castShadow = o.receiveShadow = false; o.frustumCulled = false; o.userData.noCull = true; });
+    shell.name = 'window view';
+    scene.add(shell);
+    // (its shaders compiled now, in parallel, not on the first frame indoors)
+    for (const m of [M.g, M.f]) { ground.material = m; await renderer.compileAsync(ground, camera, scene).catch(() => {}); }
+    ground.material = M.g;
+    WINDOW_VIEW = shell;
+    return shell;
+  })().catch((e) => { console.warn('window view: the outside drawn instead', e); return null; }));
+}
+/** what's drawn indoors (layer 1): the school, and of the rest, by roleOf, the near things and near copies */
+function roleOf(o) {
+  if (o.userData.role) return o.userData.role;
+  let role = 'far';
+  if (o.isMesh && !o.userData.noCull) {
+    if (o.isInstancedMesh) { if (!o.boundingSphere) o.computeBoundingSphere(); _sph.copy(o.boundingSphere); }
+    else { const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere(); _sph.copy(g.boundingSphere); }
+    _sph.applyMatrix4(o.matrixWorld);
+    const d = _sph.center.distanceTo(WIN_C);
+    const g = o.geometry, tris = ((g.index ? g.index.count : g.attributes.position?.count ?? 0) / 3) * (o.isInstancedMesh ? o.count : 1);
+    if (d - _sph.radius > NEAR) role = 'far';
+    // (light things only: the parked cars are 120 thousand triangles each, a million between them through the
+    // upstairs windows, and still: the photograph has them)
+    else if (_sph.radius < 100) role = tris < 30000 ? 'near' : 'far';
+    // (a big set of many, still and plain: trees, lamps, the town's blocks; a few cars of a fleet move, and stay far)
+    else if (o.isInstancedMesh && o.count > 30 && !Object.values(o.geometry.attributes).some((a) => a.isInstancedBufferAttribute)) role = 'split';
+  }
+  return (o.userData.role = role);
+}
+const _nm = new THREE.Matrix4(), _np = new THREE.Vector3(), _nc = new THREE.Color();
+/** an instanced set's instances within NEAR of the school, as their own mesh, drawn only indoors */
+function nearCopy(o) {
+  const keep = [];
+  for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, _nm); _np.setFromMatrixPosition(_nm).applyMatrix4(o.matrixWorld); if (_np.distanceTo(WIN_C) < NEAR + 15) keep.push(i); }
+  if (!keep.length) return null;
+  const c = new THREE.InstancedMesh(o.geometry, o.material, keep.length);
+  keep.forEach((i, k) => { o.getMatrixAt(i, _nm); c.setMatrixAt(k, _nm); if (o.instanceColor) { o.getColorAt(i, _nc); c.setColorAt(k, _nc); } });
+  c.matrixAutoUpdate = false; c.matrix.copy(o.matrixWorld); c.updateMatrixWorld(true);
+  c.castShadow = o.castShadow; c.receiveShadow = o.receiveShadow;
+  c.customDepthMaterial = o.customDepthMaterial; c.customDistanceMaterial = o.customDistanceMaterial;
+  c.computeBoundingSphere();
+  c.layers.set(INSIDE); c.userData.role = 'copy'; c.userData.noCull = true; c.userData.of = keep;
+  return c;
+}
+/** every mesh outside the school (not the window view, not the near copies), with its role */
+function eachOutside(fn) {
+  const walk = (o) => {
+    if (o === academy?.group || o === WINDOW_VIEW || o.userData.role === 'copy') return;
+    if (o.isMesh) fn(o, roleOf(o));
+    for (const c of o.children) walk(c);
+  };
+  walk(scene);
+}
+function markInside() {
+  academy.group.traverse((a) => { a.userData.inside = true; if (!CULL.off.has(a)) a.layers.enable(INSIDE); });
+  if (!NEAR_LIVE) return;   // (the near things not drawn yet: the 'full' photographs show them)
+  const copies = [];
+  eachOutside((o, r) => {
+    if (r === 'near') { o.userData.inside = true; if (!CULL.off.has(o)) o.layers.enable(INSIDE); }
+    else if (r === 'split' && !o.userData.copy) { const c = nearCopy(o); o.userData.copy = c ?? 'none'; if (c) copies.push(c); }
+  });
+  for (const c of copies) scene.add(c);
+}
+/** (the school loaded first) the world built: the near things' first draws (in slices), then they're drawn live and
+ *  the windows go over to the photographs without them */
+async function nearLive() {
+  if (NEAR_LIVE || !WINDOW_VIEW) return;
+  WIN_MATS.far = await windowSet('far');
+  const items = [];
+  eachOutside((o, r) => { if ((r === 'near' || r === 'split') && o.visible) items.push(o); });
+  await warmDraw(items, frameYield);
+  NEAR_LIVE = true; WIN_SET = 'far';
+  markInside();
+  const old = WIN_MATS.full; delete WIN_MATS.full;
+  setTimeout(() => { for (const t of old.tex) t.dispose(); old.g.dispose(); old.f.dispose(); }, 1000);   // (after a frame drawn with the new)
+  if (DEBUG) (window.__loadLog ||= []).push(`  near things live ${((performance.now() - T0) / 1000).toFixed(1)}s (${items.length} first draws)`);
+}
+/** whether the camera is inside the school (with its window view ready): then only layer 1 is drawn */
+function cullOutside() {
+  let want = false;
+  if (WINDOW_VIEW && academy && !REC && !BAKING) {
+    const x = camera.position.x - L.acad.x, z = camera.position.z - L.acad.z;
+    want = Math.abs(x) < WIN_BOX.x && z < WIN_BOX.z0 && z > WIN_BOX.z1 && camera.position.y < WIN_BOX.y;
+  }
+  // (what's added as the load goes on, the room's screens: sorted too, looked for every two seconds)
+  if (want && (!indoors || elapsed > insideTag)) { insideTag = elapsed + 2; markInside(); }
+  if (want) { const M = WIN_MATS[WIN_SET], m = camera.position.y > 4.4 ? M.f : M.g; for (const o of WINDOW_VIEW.children) o.material = m; }
+  if (want === indoors) return;
+  indoors = want;
+  camera.layers.set(want ? INSIDE : 0);
+  renderer.shadowMap.needsUpdate = true;
+}
+/** (?debug, the film's load, everything loaded) both sets of the window view photographed, each floor's six faces
+ *  posted to tools/frame_receiver.py (its folder's window_full_g_px.jpg ...): copy them into data/windows/full/ and
+ *  data/windows/far/ as g_px.jpg ..., and raise WIN_V */
+async function bakeWindows(sink = 'http://localhost:5181') {
+  if (!academy) return 'no school yet';
+  BAKING = true; cullOutside();
+  renderer.setAnimationLoop(null);
+  const pr = renderer.getPixelRatio(), cam = new THREE.PerspectiveCamera(90, 1, 0.3, camera.far);
+  cam.layers.enable(31);                                    // (and the small things culled for the main camera)
+  const live = NEAR_LIVE; NEAR_LIVE = true; markInside();   // (every role and near copy settled)
+  const hidden = [], shrunk = [], zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  academy.group.visible = false; if (WINDOW_VIEW) WINDOW_VIEW.visible = false;
+  renderer.shadowMap.needsUpdate = false;                   // (the shadows as they are: the school's own on the ground)
+  const out = [];
+  const shoot = async (set) => {
+    for (const k of ['g', 'f']) {
+      cam.position.copy(winSpot(k));
+      for (const [n, d, u, size] of WIN_FACES) {
+        renderer.setPixelRatio(1); renderer.setSize(size, size, false);
+        cam.up.set(...u); cam.lookAt(cam.position.x + d[0], cam.position.y + d[1], cam.position.z + d[2]); cam.updateMatrixWorld();
+        renderer.render(scene, cam);
+        const blob = await new Promise((r) => renderer.domElement.toBlob(r, 'image/jpeg', 0.92));
+        await fetch(`${sink}/file?name=window_${set}_${k}_${n}.jpg`, { method: 'POST', body: blob });
+        out.push(`${set} ${k}_${n} ${(blob.size / 1024) | 0} KB`);
+      }
+    }
+  };
+  try {
+    await shoot('full');
+    // (then without the near things, drawn live indoors: the near instances of the big sets shrunk to nothing)
+    scene.traverse((o) => {
+      if (o.userData.role === 'near' && o.visible) hidden.push(o);
+      if (o.userData.role === 'split' && o.userData.copy?.isMesh) {
+        const m = []; for (const i of o.userData.copy.userData.of) { o.getMatrixAt(i, _nm); m.push([i, _nm.clone()]); o.setMatrixAt(i, zero); }
+        o.instanceMatrix.needsUpdate = true; shrunk.push([o, m]);
+      }
+    });
+    for (const o of hidden) o.visible = false;
+    out.push(`${hidden.length} near things and ${shrunk.length} sets' near instances left out of 'far'`);
+    await shoot('far');
+  } finally {
+    academy.group.visible = true; if (WINDOW_VIEW) WINDOW_VIEW.visible = true;
+    for (const o of hidden) o.visible = true;
+    for (const [o, m] of shrunk) { for (const [i, mx] of m) o.setMatrixAt(i, mx); o.instanceMatrix.needsUpdate = true; }
+    NEAR_LIVE = live;
+    renderer.setPixelRatio(pr); BAKING = false; fitCanvas();
+    renderer.setAnimationLoop(frame);
+  }
+  return out;
+}
 function frame() {
-  tuneResolution();
-  const dt = Math.min(clock.getDelta(), 0.05);
+  if (!REC) tuneResolution();
+  const dt = REC ? REC.dt : Math.min(clock.getDelta(), 0.05);   // (recording: exactly one frame of time each)
   elapsed += dt;
-  smoothP += (state.p - smoothP) * Math.min(1, dt * 4.5);
+  smoothP = REC ? state.p : smoothP + (state.p - smoothP) * Math.min(1, dt * 4.5);
+  if (FLYING) {   // (flying in: the walk is where the film is)
+    const t = FILM.walkTime();
+    FLY_U = flyU(t); smoothP = state.p = FLY_U;
+    if (t >= FLY_DUR - 0.02 || FILM.walkEnded()) { FLYING = false; FLY_U = null; smoothP = state.p = 1; }
+  }
   if (introShown) { const f = 1 - THREE.MathUtils.smoothstep(smoothP, 0.004, 0.04); if (introEl.style.opacity !== String(f)) introEl.style.opacity = String(f); }
   if (mode === 'walk' && posCurve) {
-    const u = shotParam(smoothP);
+    const u = FLY_U ?? shotParam(smoothP);
     posCurve.getPoint(u, camPos);
     tgtCurve.getPoint(u, camTgt);
   } else if (mode === 'intro') {
@@ -4264,7 +4815,7 @@ function frame() {
     const k = THREE.MathUtils.clamp(camPos.distanceTo(camTgt) * 0.025, 0.04, 6);
     _right.subVectors(camTgt, camPos).cross(camera.up).normalize();
     camPos.addScaledVector(_right, mouse.sx * k).addScaledVector(camera.up, -mouse.sy * k * 0.5);
-  } else if (mode === 'walk' && !REDUCED) {
+  } else if (mode === 'walk' && !REDUCED && !REC) {
     // and on the scroll's way in: the camera sways a little with the cursor (about a metre and a half up at the
     // opening view, a few centimetres down at the doors), so the scene feels alive before the first scroll
     const k = THREE.MathUtils.clamp(camPos.y * 0.012, 0.03, 1.6);
@@ -4273,12 +4824,27 @@ function frame() {
   }
   // one more layer of damping on top of every move: nothing starts or stops abruptly
   if (!camInit) { sPos.copy(camPos); sTgt.copy(camTgt); camInit = true; }
-  const kd = diving || mode === 'intro' ? 1 : 1 - Math.exp(-dt * (mode === 'walk' ? 6 : 8));
+  const kd = diving || mode === 'intro' || REC ? 1 : 1 - Math.exp(-dt * (mode === 'walk' ? 6 : 8));
   sPos.lerp(camPos, kd); sTgt.lerp(camTgt, kd);
   camera.position.copy(sPos);
   camera.lookAt(sTgt);
   if (mode === 'intro') camera.quaternion.copy(intro.q);
-  setDoorsVisible(mode === 'walk' && !!academy && smoothP > 1 - 0.25 / segs);
+  setDoorsVisible(mode === 'walk' && (!!academy || FILM_LIVE) && smoothP > 1 - 0.25 / segs);
+  // with the film: it's the picture on the way in; the 3D at reception (drawing a little before, under the film, so it's
+  // ready when the film fades off it), in the rooms and airside; both show the same view where they meet
+  if (FILM_LIVE && !FILM_DONE) {
+    const walking = mode === 'walk';
+    // (with the school loaded first, the film holds until the camera is through the glass: outside, nothing yet)
+    const there = READY3D && (OUTSIDE || indoors || !LITE);
+    sceneHidden = !(READY3D && (!walking || smoothP > 1 - 0.7 / segs));
+    FILM.update(!(there && (!walking || smoothP > 1 - 0.4 / segs)));
+    // at reception: no going back out; and once the 3D has taken over, the film is let go of
+    if (!ARRIVED && walking && state.p > 0.998) { ARRIVED = true; lenis.stop(); }
+    if (ARRIVED && there && smoothP > 1 - 0.4 / segs) {
+      FILM_DONE = true; sceneHidden = false;
+      setTimeout(() => FILM.remove(), 800);   // (after its fade)
+    }
+  }
 
   // the school's doors: front doors slide open as you reach them, door C's leaves swing, the back doors slide
   // the school's interior (its furniture, people, the lift car: 1.6M triangles, 235 draws) only when the camera is
@@ -4346,11 +4912,18 @@ function frame() {
   BIRDS?.update(elapsed);
   if (BIRDS && mode === 'walk' && smoothP < 0.04 && elapsed > nextBirds) { nextBirds = elapsed + 26; flyBirds(); }
   const bloomK = mode === 'walk' || mode === 'intro' ? 0.42 * THREE.MathUtils.smoothstep(camera.position.y, 70, 170) : 0;
-  if (++frameNo % 2 === 0) renderer.shadowMap.needsUpdate = true;   // (shadows every second frame: the sun doesn't move)
+  cullOutside();
+  // shadows every second frame (the sun doesn't move); indoors, where they're the school's own and only the doors and
+  // the lift move, while a visit plays or the shadow box has moved, else twice a second
+  ++frameNo;
+  if (REC || (indoors ? (frameNo % 2 === 0 && (mode === 'moving' || !_shLast.equals(_shC))) || frameNo % 30 === 0 : frameNo % 2 === 0)) {
+    renderer.shadowMap.needsUpdate = true; _shLast.copy(_shC);
+  }
   smallShadows(camera.position.y < 70);
   const _fp = renderer.info.programs.length, _ft = performance.now(), _sh = renderer.shadowMap.needsUpdate;
   detailCull();
-  if (!pageOpen && !sceneHidden) { BLOOM.render(bloomK); AFTER_FRAME.shift()?.(); }   // (while a room's page covers the screen, nothing is drawn)
+  // (while a room's page covers the screen, nothing is drawn; a hidden scene draws only for a warm-up waiting on a frame)
+  if (!pageOpen && (!sceneHidden || (AFTER_FRAME.length && !FLYING))) { BLOOM.render(bloomK); AFTER_FRAME.shift()?.(); }
   if (DEBUG && performance.now() - _ft > 150) (window.__loadLog ||= []).push(`  slow frame ${((performance.now() - T0) / 1000).toFixed(1)}s: ${(performance.now() - _ft) | 0}ms, mode ${mode}, +${renderer.info.programs.length - _fp} programs, shadows ${_sh}, ${renderer.info.render.calls} calls, cam y ${camera.position.y | 0}`);
 }
 renderer.setAnimationLoop(frame);
@@ -4358,11 +4931,49 @@ renderer.setAnimationLoop(frame);
 // (the screen's pixel density is read again on every resize, and whenever it changes without one (the window moved to
 // another screen, the browser zoomed): read once at the start, a page opened in a hidden or 100% window stayed blurry)
 function fitCanvas() {
-  camera.aspect = innerWidth / innerHeight;
+  const w = REC ? REC.w : innerWidth, h = REC ? REC.h : innerHeight;   // (recording: the frame's size, whatever the window)
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(pixelRatio());
-  renderer.setSize(innerWidth, innerHeight);
-  BLOOM.setSize(innerWidth, innerHeight);
+  renderer.setSize(w, h, !REC);
+  BLOOM.setSize(w, h);
+}
+
+/** Films one take of the intro (?record=N), each frame posted to tools/frame_receiver.py as a JPEG:
+ *  a: the descent from the loading screen's map to the opening view (the hand-over's own timeline, seeked frame by
+ *     frame), then `hold` seconds over the opening view (the airliner that takes off ~3 s after the camera settles);
+ *     played as a video at its own speed
+ *  b: the scroll's way down to the school and in to reception, at even steps of scroll progress (perSeg frames for
+ *     each screen of scroll), the traffic moving on one frame of time per frame; scrubbed by the scroll
+ *  The air traffic's clock runs one frame of time per frame throughout, so b starts where a ends. */
+async function recordTake(tl) {
+  const R = REC, inFlight = [];
+  const grab = () => new Promise((r) => renderer.domElement.toBlob(r, 'image/jpeg', 0.93));   // (right after the draw)
+  const shoot = async (seg, i) => {
+    frame();
+    const blob = await grab();
+    inFlight.push(fetch(`${R.sink}/frame?take=${R.tag}&seg=${seg}&i=${i}`, { method: 'POST', body: blob }));
+    if (inFlight.length > 6) await inFlight.shift();
+    if (i % 25 === 0) document.title = `REC ${R.tag} ${seg} ${i}`;
+  };
+  const dur = tl.duration();
+  let i = 0;
+  for (let k = 0; k <= Math.round(dur * R.fps); k++) { tl.seek(k / R.fps, false); await shoot('a', i++); }
+  tl.progress(1, false);
+  await nextTurn(); await nextTurn();                        // (the hand-over finishes: the walk takes over)
+  mode = 'walk';                                             // (and if its promise didn't settle, the walk anyway)
+  state.p = 0;
+  for (let k = 0; k < R.hold * R.fps; k++) await shoot('a', i++);
+  const nB = R.only.includes('b') ? R.perSeg * segs + 1 : 0;
+  for (let k = 0; k < nB; k++) { state.p = k / (nB - 1); await shoot('b', k); }
+  // c: the fly-in, at 60 fps along flyU (the traffic moving on a sixtieth of a second a frame)
+  const nC = R.only.includes('c') ? Math.round(FLY_DUR * R.cfps) + 1 : 0;
+  R.dt = 1 / R.cfps;
+  for (let k = 0; k < nC; k++) { FLY_U = flyU(k / R.cfps); state.p = FLY_U; await shoot('c', k); }
+  FLY_U = null;
+  await Promise.all(inFlight);
+  await fetch(`${R.sink}/done?take=${R.tag}`, { method: 'POST', body: JSON.stringify({ a: i, b: nB, c: nC, fps: R.fps, cfps: R.cfps, w: R.w, h: R.h, descent: dur, hold: R.hold, segs, flyDur: FLY_DUR }) });
+  document.title = `RECORDED ${R.tag}`;
 }
 addEventListener('resize', () => { fitCanvas(); ScrollTrigger.refresh(); });
 (function watchDensity() {
