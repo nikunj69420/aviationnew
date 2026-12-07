@@ -1220,7 +1220,7 @@ renderer.domElement.addEventListener('webglcontextrestored', () => {
 // load, after the school's interior is up, and then now and then for whatever came since (the rooms, the traffic).
 // (only once both the airport and the school are built: while things are still being placed, their textures change)
 let releasedTex = 0, builtParts = 0;
-const releaseNow = () => { if (glLost) return; try { releasedTex += releaseUploaded(renderer, scene); } catch (e) { console.warn('release', e); } };
+const releaseNow = () => { if (glLost) return; try { releasedTex += releaseUploaded(renderer, scene, Object.values(WIN_MATS ?? {}).flatMap((m) => [m.g, m.f])); } catch (e) { console.warn('release', e); } };
 const partBuilt = () => { if (++builtParts === 2) { releaseNow(); setInterval(releaseNow, 15000); } };
 addEventListener('load', () => setTimeout(() => sessionStorage.removeItem('as360-gl-reload'), 120000));
 
@@ -4624,7 +4624,7 @@ function windowMaterial(faces, spot) {
  *  loading, with the school loaded first) or 'far' (without the near things, once they're drawn live: nearLive) */
 async function windowSet(set) {
   const tl = new BitmapTextureLoader();
-  const floor = (k) => Promise.all(WIN_FACES.map(([n]) => tl.loadAsync(`data/windows/${set}/${k}_${n}.jpg?v=${WIN_V}`).then((t) => {
+  const floor = (k) => Promise.all(WIN_FACES.map(([n]) => tl.loadAsync(`data/windows/${set}${LOW_MEM ? '_low' : ''}/${k}_${n}.jpg?v=${WIN_V}`).then((t) => {
     t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = MAX_ANISO; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
   })));
   const [g, f] = await Promise.all([floor('g'), floor('f')]);
@@ -4829,6 +4829,7 @@ function frame() {
   camera.position.copy(sPos);
   camera.lookAt(sTgt);
   if (mode === 'intro') camera.quaternion.copy(intro.q);
+  portraitFov(dt);
   setDoorsVisible(mode === 'walk' && (!!academy || FILM_LIVE) && smoothP > 1 - 0.25 / segs);
   // with the film: it's the picture on the way in; the 3D at reception (drawing a little before, under the film, so it's
   // ready when the film fades off it), in the rooms and airside; both show the same view where they meet
@@ -4930,6 +4931,20 @@ renderer.setAnimationLoop(frame);
 
 // (the screen's pixel density is read again on every resize, and whenever it changes without one (the window moved to
 // another screen, the browser zoomed): read once at the start, a page opened in a hidden or 100% window stayed blurry)
+/** A phone held upright: at 42° up and down, the rooms are a slit (a plant, a corner of the logo). Inside the school,
+ *  the view widens to about what a 0.95-wide screen sees across (at most 68° up and down). Changed only while walking
+ *  or out at airside: a room visit's dive is laid out for the fov it starts with (diveEnd), and the film is framed at
+ *  42°, so it waits until the film is gone. A screen wider than tall is never changed. */
+const FOV = 42;
+function portraitFov(dt) {
+  const a = camera.aspect;
+  let want = FOV;
+  if (a < 0.95 && indoors && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
+  if (mode !== 'walk' && activeRoom !== 'C') return;
+  if (Math.abs(camera.fov - want) < 0.01) { if (camera.fov !== want) { camera.fov = want; camera.updateProjectionMatrix(); } return; }
+  camera.fov += (want - camera.fov) * Math.min(1, dt * 3);
+  camera.updateProjectionMatrix();
+}
 function fitCanvas() {
   const w = REC ? REC.w : innerWidth, h = REC ? REC.h : innerHeight;   // (recording: the frame's size, whatever the window)
   camera.aspect = w / h;

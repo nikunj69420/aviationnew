@@ -74,14 +74,20 @@ export function dropMips(t, max) {
  *  that keeps being redrawn, or is drawn from: the classroom screens, the radar, the lift's floor display, the
  *  docking sign).
  *  (If the GPU is ever lost these can't be uploaded again: the page reloads instead, main.js.) Returns how many. */
-export function releaseUploaded(renderer, root) {
+export function releaseUploaded(renderer, root, extra = []) {
   const P = renderer.properties, bySource = new Map();
-  root.traverse((o) => {
-    for (const m of [].concat(o.material ?? [])) for (const v of Object.values(m)) {
-      if (!v?.isTexture || v.isRenderTargetTexture || !v.source) continue;
-      let list = bySource.get(v.source); if (!list) bySource.set(v.source, (list = new Set())); list.add(v);
-    }
-  });
+  const add = (v) => {
+    if (!v?.isTexture || v.isRenderTargetTexture || !v.source) return;
+    let list = bySource.get(v.source); if (!list) bySource.set(v.source, (list = new Set())); list.add(v);
+  };
+  // (a material's own maps, and a shader's uniforms: the window view's photographs are those. extra: materials not
+  // in the scene right now, the window view's other floor)
+  const scan = (m) => {
+    for (const v of Object.values(m)) add(v);
+    if (m.uniforms) for (const u of Object.values(m.uniforms)) { const v = u?.value; if (Array.isArray(v)) v.forEach(add); else add(v); }
+  };
+  root.traverse((o) => { for (const m of [].concat(o.material ?? [])) scan(m); });
+  for (const m of extra) if (m) scan(m);
   let n = 0;
   for (const [src, texs] of bySource) {
     if (src.userData?.released) continue;

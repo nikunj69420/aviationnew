@@ -3045,7 +3045,7 @@ async function loadBakedLobby() {
   }
   let gl, lm;
   try {
-    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=4' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? 'tex/lobby_lightmap_new.webp?v=4' : 'tex/lobby_lightmap.webp?v=6')]);
+    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=4' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? (LOW_MEM ? 'tex/lobby_lightmap_new_1k.webp?v=4' : 'tex/lobby_lightmap_new.webp?v=4') : 'tex/lobby_lightmap.webp?v=6')]);
   } catch (e) { console.warn('baked lobby: keeping the live interior', e); return false; }
   lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1; lm.flipY = false; lm.anisotropy = MAX_ANISO;
   const live = lobbyStaticMeshes(), byKey = new Map();
