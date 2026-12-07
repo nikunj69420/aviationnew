@@ -25,6 +25,7 @@ import { buildNewTerminal } from './terminal_new.js';
 import { buildHangarsNew, lightUp, CLEAR as HANGAR_CLEAR } from './hangars_new.js';
 import { buildRoadsNew, mouths as roadMouths, medianCuts, FOB_X, slipMarkings } from './roads_new.js';
 import { createFilm } from './film.js';
+import { createClips } from './clips.js';
 
 const DEBUG = new URLSearchParams(location.search).has('debug');
 // ?record=N: film the intro for the video version (take N), frame by frame, at a fixed size, each frame posted to
@@ -34,6 +35,10 @@ const REC = (() => {
   const q = new URLSearchParams(location.search), take = q.get('record');
   return take ? { take: Math.max(1, parseInt(take, 10) || 1), tag: take.replace(/\W/g, ''), w: +(q.get('w') || 1920), h: +(q.get('h') || 1080), fps: 30, cfps: 60, dt: 1 / 30, hold: 7, perSeg: 100,
     only: q.get('only') || 'ac',
+    // ?record=rooms (16:9) / roomsp (upright): the room visits for the video walk-ins (recordRooms). ids: which; pw x ph:
+    // the window the rooms' page snapshots are laid out for (the picture on each room's screen)
+    rooms: take.startsWith('rooms'), ids: (q.get('ids') || 'A,B,D,S,C').split(','), rfps: 60,
+    pw: +(q.get('pw') || 1280), ph: +(q.get('ph') || 720),
     sink: q.get('sink') || 'http://localhost:5181' } : null;
 })();
 // The intro as video (film.js): the descent and the scroll's way in to reception were filmed from this scene
@@ -49,6 +54,13 @@ const FILM_SHAPE = (() => {
   return { portrait, vw, vh, k, small: !portrait && k * (devicePixelRatio || 1) * 1.5 <= 1.15 };
 })();
 let FILM = null, FILM_LIVE = false, READY3D = false;
+// The room visits as video (clips.js): from the button to the room's screen and into its page, and back, filmed from
+// this scene (?record=rooms): smooth and at full quality on any device. A phone or a light device (LOW_MEM) with the
+// film never builds the 3D at all: reception is the film's picture (upright: its own clip), and airside is filmed too.
+const CLIPS = REC || /[?&](3d|bake)\b/.test(location.search) ? null
+  : createClips({ before: document.querySelector('.vignette'), note: () => waitNote('Opening the door\u2026'), big: !HANDHELD });
+const NO3D = !!CLIPS && FILM_WANTED && LOW_MEM;
+let CLIP_VISIT = null, clipCover = false;   // (a clip over the screen: the 3D isn't drawn)
 // with the film, the way in is one way: once the walk reaches reception the scroll stays there (ARRIVED), and the film,
 // done with, is let go of once the 3D has the picture (FILM_DONE)
 let ARRIVED = false, FILM_DONE = false, FLYING = false, FLY_U = null;
@@ -1165,6 +1177,7 @@ function loadWorld() {
       await DESCENT_DONE;
       stage(1, 'HANDED OVER');
       READY3D = true; ready3D();
+      if (REC?.rooms) recordRooms().catch((e) => { console.error(e); document.title = 'REC FAILED ' + e; });
       if (!REC) {
         warmInterior().catch((e) => console.error('interior', e));
         runLater().catch((e) => console.error('later', e));
@@ -1184,8 +1197,10 @@ if (FILM_WANTED) {
   FILM = createFilm({ after: canvas, small: FILM_SHAPE.small, portrait: FILM_SHAPE.portrait, onProgress: (f) => streets?.progress(f) });
   filmHandOver().then(() => {
     deepLink();
-    // the 3D behind the film, once its descent is over (the school and the airfield only: LITE)
-    setTimeout(load3D, 1200);
+    // the 3D behind the film, once its descent is over (the school and the airfield only: LITE); a light device with
+    // the visits filmed: none at all
+    if (NO3D) CLIPS.ready.then((ok) => { if (!ok) load3D(); });
+    else setTimeout(load3D, 1200);
   }).catch((e) => {
     console.warn('film: the live scene instead', e);
     FILM?.remove(); FILM = null; FILM_LIVE = false;
@@ -1638,7 +1653,7 @@ async function handOver() {
       scene.fog.near = THREE.MathUtils.lerp(4e4, fog0.near, f); scene.fog.far = THREE.MathUtils.lerp(8e4, fog0.far, f);
     } }, 2.3);
   tl.call(playIntro, null, 6.3);   // (the overlay comes in as the camera settles)
-  if (REC) { renderer.setAnimationLoop(null); tl.pause(0); recordTake(tl); }   // (the recorder steps it, frame by frame)
+  if (REC && !REC.rooms) { renderer.setAnimationLoop(null); tl.pause(0); recordTake(tl); }   // (the recorder steps it, frame by frame)
   await tl;
   scene.fog.near = fog0.near; scene.fog.far = fog0.far;
   intro.look.copy(l1);
@@ -4111,6 +4126,7 @@ function endVisit() { if (screenFaces[activeRoom]) screenFaces[activeRoom].visib
 
 async function enterRoom(id) {
   if (mode !== 'walk') return;
+  if (CLIPS?.has(id) && (id !== 'C' || NO3D)) return clipVisit(id);
   if (FILM_LIVE && !READY3D) return filmRoom(id);
   if (!academy) return;
   if (id === 'C' && LITE && !OUTSIDE_WARMED) return filmRoom('C', warmOutside());
@@ -4218,7 +4234,7 @@ function snapshotFor(id) { const key = `${id}:${innerWidth}x${innerHeight}`; ret
 /** once the site is up, make every room's snapshot in the background, one after another */
 async function prefetchSnapshots() { for (const id of ['A', 'B', 'D', 'S']) { try { await snapshotFor(id); } catch (e) { /* made on demand instead */ } await new Promise((r) => setTimeout(r, 300)); } }
 async function pageSnapshot(id) {
-  const W = innerWidth, H = innerHeight, k = Math.min(HANDHELD ? 1.5 : 2, devicePixelRatio || 1);   // (as sharp as the screen: up to 2x on a computer)
+  const W = REC ? REC.pw : innerWidth, H = REC ? REC.ph : innerHeight, k = REC ? REC.w / REC.pw : Math.min(HANDHELD ? 1.5 : 2, devicePixelRatio || 1);   // (as sharp as the screen: up to 2x on a computer; recording, the frame's)
   _css ??= (await fetch('style.css').then((r) => r.text())).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   // the page's fonts go in with it (an SVG image can't fetch them), once they're loaded, so the screen shows the same type
   await document.fonts.ready;
@@ -4243,16 +4259,17 @@ async function pageSnapshot(id) {
  *  covers the window exactly; the rest of the screen continues the page's navy */
 const screenFaces = {};
 async function dressScreen(id) {
+  const VW = REC ? REC.pw : innerWidth, VH = REC ? REC.ph : innerHeight, CAP = REC ? 4096 : 2048;
   const shot = await snapshotFor(id), sc = academy.screens[id], { center, n, end } = diveEnd(id);
   const cam = camera.clone(); cam.position.copy(end); cam.lookAt(center); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
   const up = new THREE.Vector3(0, 1, 0), rt = new THREE.Vector3().crossVectors(up, n).normalize(), p = new THREE.Vector3();
-  const px = (sx, sy) => { p.copy(center).addScaledVector(rt, sx * sc.w / 2).addScaledVector(up, sy * sc.h / 2).project(cam); return [(p.x + 1) / 2 * innerWidth, (1 - p.y) / 2 * innerHeight]; };
+  const px = (sx, sy) => { p.copy(center).addScaledVector(rt, sx * sc.w / 2).addScaledVector(up, sy * sc.h / 2).project(cam); return [(p.x + 1) / 2 * VW, (1 - p.y) / 2 * VH]; };
   const [L, T] = px(-1, 1), [R, B] = px(1, -1), sw = R - L, sh = B - T;      // the screen's outline in window pixels
-  const S = Math.min(2048 / sw, 2048 / sh, shot.width / innerWidth * 1.0);
+  const S = Math.min(CAP / sw, CAP / sh, shot.width / VW * 1.0);
   const cv = document.createElement('canvas'); cv.width = Math.round(sw * S); cv.height = Math.round(sh * S);
   const g = cv.getContext('2d');
   g.fillStyle = '#0b163a'; g.fillRect(0, 0, cv.width, cv.height);
-  g.drawImage(shot, -L * S, -T * S, innerWidth * S, innerHeight * S);
+  g.drawImage(shot, -L * S, -T * S, VW * S, VH * S);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   let face = screenFaces[id];
   if (!face) {
@@ -4263,9 +4280,13 @@ async function dressScreen(id) {
   }
   face.material.map?.dispose(); face.material.map = tex; face.material.needsUpdate = true; face.visible = true;
 }
-function openPage(id) {
+function openPage(id, { fade = false } = {}) {
   for (const sec of pageEl.querySelectorAll('[data-page]')) sec.hidden = sec.dataset.page !== id;
-  pageEl.hidden = false; pageEl.scrollTop = 0; pageEl.style.opacity = '1';
+  pageEl.hidden = false; pageEl.scrollTop = 0;
+  // (from a clip: its last frame shows the page laid out for another window's size, so the page fades in over it)
+  if (fade && !REDUCED) { pageEl.style.transition = 'none'; pageEl.style.opacity = '0'; void pageEl.offsetWidth; pageEl.style.transition = 'opacity .45s ease'; }
+  else pageEl.style.transition = '';
+  pageEl.style.opacity = '1';
   pageEl.classList.add('is-open'); pageOpen = true; diving = false;
   PAGES?.play(id);
   history.replaceState(null, '', '#' + SLUG[id]);
@@ -4279,6 +4300,7 @@ function closePage() {
 pageEl.addEventListener('click', (e) => { if (e.target.closest('[data-page-back]')) leaveRoom(); });
 
 function leaveRoom() {
+  if (CLIP_VISIT && mode === 'room') return leaveClip();
   if (!roomTl || mode !== 'room') return;
   backBtn.hidden = true;
   hideCard(); hideTip();
@@ -4299,6 +4321,42 @@ function leaveRoom() {
 
 /** a room chosen before the 3D is here (it loads behind the film): a word that it's coming, then the walk in */
 let filmWait = null;
+/** a note at the top while something the visitor asked for loads; returns its remover (shown only after a moment) */
+function waitNote(text) {
+  let el = null;
+  const t = setTimeout(() => {
+    el = Object.assign(document.createElement('div'), { className: 'film-wait glass', role: 'status', textContent: text });
+    document.body.append(el);
+    requestAnimationFrame(() => el?.classList.add('is-on'));
+  }, 250);
+  return () => { clearTimeout(t); el?.remove(); el = null; };
+}
+/** A visit as video (clips.js): the walk in plays over the scene and ends on the room's screen, where its page fades in
+ *  (airside: the card). If the clip can't play, the live walk instead. */
+async function clipVisit(id) {
+  startVisit(id); CLIP_VISIT = id;   // (the camera held where it is, under the clip as it fades in)
+  const ok = await CLIPS.play(id, 'in', { fade: !NO3D, rate: REDUCED ? 4 : 1, onShown: () => { if (CLIP_VISIT === id) clipCover = true; } });
+  if (!ok) {
+    CLIPS.hide(); clipCover = false; CLIP_VISIT = null; mode = 'walk'; activeRoom = null; html.classList.remove('in-room');
+    if (READY3D || !NO3D) enterRoom(id);   // (CLIPS.has is false for it now: the live walk)
+    return;
+  }
+  mode = 'room';
+  if (id === 'C') { backBtn.hidden = false; showCard('C', { still: NO3D }); history.replaceState(null, '', '#airside'); }
+  else openPage(id, { fade: true });
+}
+/** back from a visit as video: the way in reversed, then reception (the live 3D drawn again under it, or its picture) */
+async function leaveClip() {
+  const id = CLIP_VISIT;
+  backBtn.hidden = true; hideCard(); hideTip(); follow = null;
+  if (id !== 'C') closePage(); else history.replaceState(null, '', location.pathname + location.search);
+  mode = 'moving';
+  await CLIPS.play(id, 'out', { rate: REDUCED ? 4 : 1 });
+  clipCover = false;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  CLIPS.hide(!NO3D);
+  CLIP_VISIT = null; mode = 'walk'; activeRoom = null; html.classList.remove('in-room');
+}
 function filmRoom(id, until = READY3D_P) {
   if (filmWait) return;
   filmWait = Object.assign(document.createElement('div'), { className: 'film-wait glass', role: 'status', textContent: id === 'C' ? 'Opening the airside doors\u2026' : 'Opening the door\u2026' });
@@ -4312,6 +4370,13 @@ function filmRoom(id, until = READY3D_P) {
   });
 }
 
+/** at reception (the fly-in landed): the visits' clips fetched ahead; on a phone upright with no 3D, reception's own
+ *  view (filmed wider than the fly-in's, as the live camera widens: portraitFov) */
+function arrivedClips() {
+  if (!CLIPS) return;
+  if (NO3D) CLIPS.reception();
+  setTimeout(() => CLIPS.prefetch(NO3D ? ['A', 'B', 'D', 'S', 'C'] : ['A', 'B', 'D', 'S']), 1500);
+}
 /** door C: down the corridor, out of the back doors and up over the school's ramp */
 function enterAirside() {
   const c = COURSES.C;
@@ -4341,7 +4406,7 @@ function enterAirside() {
 const card = document.getElementById('card'), tip = document.getElementById('tip');
 const field = (k) => card.querySelector(`[data-f="${k}"]`);
 let follow = null;
-function showCard(id) {
+function showCard(id, { still = false } = {}) {
   const c = CARDS[id];
   field('eyebrow').textContent = c.eyebrow; field('title').textContent = c.title; field('lede').textContent = c.lede;
   field('points').replaceChildren(...c.points.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
@@ -4351,7 +4416,7 @@ function showCard(id) {
     b.addEventListener('click', () => { card.querySelectorAll('.card__grid button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); onPick(v); });
     return b;
   });
-  field('views-wrap').hidden = !c.views; field('rides-wrap').hidden = !c.rides;
+  field('views-wrap').hidden = !c.views || still; field('rides-wrap').hidden = !c.rides || still;   // (still: a filmed visit, nothing to fly to)
   if (c.views) field('views').replaceChildren(...btns(c.views, (v) => { follow = null; card.classList.toggle('is-compact', !!v.pos); flyTo(v.pos ? new THREE.Vector3(...v.pos) : toWorld(COURSES.C.pos), v.look ? new THREE.Vector3(...v.look) : toWorld(COURSES.C.look)); }));
   if (c.rides) field('rides').replaceChildren(...btns(c.rides, (v) => { follow = v.follow; card.classList.add('is-compact'); }));
   card.classList.remove('is-compact');
@@ -4721,12 +4786,17 @@ async function nearLive() {
   setTimeout(() => { for (const t of old.tex) t.dispose(); old.g.dispose(); old.f.dispose(); }, 1000);   // (after a frame drawn with the new)
   if (DEBUG) (window.__loadLog ||= []).push(`  near things live ${((performance.now() - T0) / 1000).toFixed(1)}s (${items.length} first draws)`);
 }
+/** whether the camera is within the school's walls */
+function inSchool() {
+  if (!academy) return false;
+  const x = camera.position.x - L.acad.x, z = camera.position.z - L.acad.z;
+  return Math.abs(x) < WIN_BOX.x && z < WIN_BOX.z0 && z > WIN_BOX.z1 && camera.position.y < WIN_BOX.y;
+}
 /** whether the camera is inside the school (with its window view ready): then only layer 1 is drawn */
 function cullOutside() {
   let want = false;
   if (WINDOW_VIEW && academy && !REC && !BAKING) {
-    const x = camera.position.x - L.acad.x, z = camera.position.z - L.acad.z;
-    want = Math.abs(x) < WIN_BOX.x && z < WIN_BOX.z0 && z > WIN_BOX.z1 && camera.position.y < WIN_BOX.y;
+    want = inSchool();
   }
   // (what's added as the load goes on, the room's screens: sorted too, looked for every two seconds)
   if (want && (!indoors || elapsed > insideTag)) { insideTag = elapsed + 2; markInside(); }
@@ -4840,7 +4910,7 @@ function frame() {
     sceneHidden = !(READY3D && (!walking || smoothP > 1 - 0.7 / segs));
     FILM.update(!(there && (!walking || smoothP > 1 - 0.4 / segs)));
     // at reception: no going back out; and once the 3D has taken over, the film is let go of
-    if (!ARRIVED && walking && state.p > 0.998) { ARRIVED = true; lenis.stop(); }
+    if (!ARRIVED && walking && state.p > 0.998) { ARRIVED = true; lenis.stop(); arrivedClips(); }
     if (ARRIVED && there && smoothP > 1 - 0.4 / segs) {
       FILM_DONE = true; sceneHidden = false;
       setTimeout(() => FILM.remove(), 800);   // (after its fade)
@@ -4924,7 +4994,7 @@ function frame() {
   const _fp = renderer.info.programs.length, _ft = performance.now(), _sh = renderer.shadowMap.needsUpdate;
   detailCull();
   // (while a room's page covers the screen, nothing is drawn; a hidden scene draws only for a warm-up waiting on a frame)
-  if (!pageOpen && (!sceneHidden || (AFTER_FRAME.length && !FLYING))) { BLOOM.render(bloomK); AFTER_FRAME.shift()?.(); }
+  if (!pageOpen && !clipCover && (!sceneHidden || (AFTER_FRAME.length && !FLYING))) { BLOOM.render(bloomK); AFTER_FRAME.shift()?.(); }
   if (DEBUG && performance.now() - _ft > 150) (window.__loadLog ||= []).push(`  slow frame ${((performance.now() - T0) / 1000).toFixed(1)}s: ${(performance.now() - _ft) | 0}ms, mode ${mode}, +${renderer.info.programs.length - _fp} programs, shadows ${_sh}, ${renderer.info.render.calls} calls, cam y ${camera.position.y | 0}`);
 }
 renderer.setAnimationLoop(frame);
@@ -4939,7 +5009,7 @@ const FOV = 42;
 function portraitFov(dt) {
   const a = camera.aspect;
   let want = FOV;
-  if (a < 0.95 && indoors && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
+  if (a < 0.95 && (REC ? inSchool() : indoors) && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
   if (mode !== 'walk' && activeRoom !== 'C') return;
   if (Math.abs(camera.fov - want) < 0.01) { if (camera.fov !== want) { camera.fov = want; camera.updateProjectionMatrix(); } return; }
   camera.fov += (want - camera.fov) * Math.min(1, dt * 3);
@@ -4988,6 +5058,62 @@ async function recordTake(tl) {
   FLY_U = null;
   await Promise.all(inFlight);
   await fetch(`${R.sink}/done?take=${R.tag}`, { method: 'POST', body: JSON.stringify({ a: i, b: nB, c: nC, fps: R.fps, cfps: R.cfps, w: R.w, h: R.h, descent: dur, hold: R.hold, segs, flyDur: FLY_DUR }) });
+  document.title = `RECORDED ${R.tag}`;
+}
+/** ?record=rooms: films the room visits for the video walk-ins (clips.js, video/rooms.json), each frame posted to
+ *  tools/frame_receiver.py, at 60 fps, from reception as the fly-in leaves it:
+ *  R  (upright only) reception itself: the view widening from the fly-in's 42° (portraitFov), then held
+ *  A, B, D, S  each room's walk (buildVisit, seeked frame by frame) into its screen, which shows the page laid out for a
+ *     window of pw x ph (where the page takes over)
+ *  C  airside's walk out of the back doors to the ramp (enterAirside), then a few seconds there, the traffic moving
+ *  The way back out is the same frames reversed (tools/encode_rooms.sh). Best one visit per page load (?ids=A). */
+async function recordRooms() {
+  const R = REC, inFlight = [];
+  renderer.setAnimationLoop(null);
+  R.dt = 1 / R.rfps;
+  const shoot = async (seg, i) => {
+    frame();
+    const blob = await new Promise((r) => renderer.domElement.toBlob(r, 'image/jpeg', 0.95));
+    inFlight.push(fetch(`${R.sink}/frame?take=${R.tag}&seg=${seg}&i=${i}`, { method: 'POST', body: blob }));
+    if (inFlight.length > 6) await inFlight.shift();
+    if (i % 25 === 0) document.title = `REC ${R.tag} ${seg} ${i}`;
+  };
+  // at reception, as the fly-in ends: settled (a few seconds of frames unfilmed: the doors, the fov)
+  const atReception = (fov) => {
+    roomTl?.kill();
+    mode = 'walk'; activeRoom = null; roomTl = null; FLY_U = null; follow = null; diving = false; state.p = 1;
+    // (everything a visit moved, as it was: the doors shut, the lift down, the page and card away)
+    Object.assign(academy.lift.state, { y: 0, openG: 0, openF: 0, callG: 0, callF: 0, blink: 0 });
+    for (const d of Object.values(academy.DOORS)) d.open = 0;
+    for (const f of Object.values(screenFaces)) f.visible = false;
+    closePage(); hideCard(); backBtn.hidden = true; html.classList.remove('in-room');
+    if (fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    for (let k = 0; k < (fov ? 2 : 300); k++) frame();
+  };
+  const counts = {};
+  for (const id of R.ids) {
+    let n = 0;
+    if (id === 'R') {
+      atReception(42);
+      for (; n < 2.5 * R.rfps; n++) await shoot('R', n);
+    } else {
+      atReception();
+      if (id === 'C') enterAirside();
+      else { startVisit(id); await dressScreen(id); roomTl = buildVisit(id); }
+      const tl = roomTl;
+      tl.pause(0);
+      const last = Math.round(tl.duration() * R.rfps);
+      for (; n <= last; n++) {
+        tl.seek(n / R.rfps, false);
+        if (pageOpen) closePage();   // (at the end the page opens, and the 3D isn't drawn under it: the frame drawn regardless)
+        await shoot(id, n);
+      }
+      if (id === 'C') for (let k = 0; k < 6 * R.rfps; k++) await shoot(id, n++);   // (on the ramp, the traffic moving)
+    }
+    counts[id] = n;
+  }
+  await Promise.all(inFlight);
+  await fetch(`${R.sink}/done?take=${R.tag}`, { method: 'POST', body: JSON.stringify({ clips: counts, fps: R.rfps, w: R.w, h: R.h, pw: R.pw, ph: R.ph }) });
   document.title = `RECORDED ${R.tag}`;
 }
 addEventListener('resize', () => { fitCanvas(); ScrollTrigger.refresh(); });
