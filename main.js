@@ -46,11 +46,11 @@ const REC = (() => {
 // loads behind it (on a light device only when it's needed: airside) and takes over at reception, for the rooms and
 // airside. ?3d: the live scene all the way, as before.
 const FILM_WANTED = !REC && !/[?&](3d|bake)\b/.test(location.search) && !!document.createElement('video').canPlayType?.('video/mp4; codecs="avc1.640028"');
-const FILM_PORTRAIT = false;                                                 // (is there a portrait cut, for phones held upright)
+const FILM_PORTRAIT = true;                                                  // (is there a portrait cut, for phones held upright)
 // the clip's shape and size for this screen: 720p where that's as sharp as the screen can show, else 1080p
 const FILM_SHAPE = (() => {
   const W = innerWidth, H = innerHeight, portrait = FILM_PORTRAIT && H > W * 1.15;
-  const vw = portrait ? 1080 : 1920, vh = portrait ? 1920 : 1080, k = Math.max(W / vw, H / vh);
+  const vw = portrait ? 1080 : 1920, vh = portrait ? 2160 : 1080, k = Math.max(W / vw, H / vh);
   return { portrait, vw, vh, k, small: !portrait && k * (devicePixelRatio || 1) * 1.5 <= 1.15 };
 })();
 let FILM = null, FILM_LIVE = false, READY3D = false;
@@ -4283,9 +4283,16 @@ async function dressScreen(id) {
 function openPage(id, { fade = false } = {}) {
   for (const sec of pageEl.querySelectorAll('[data-page]')) sec.hidden = sec.dataset.page !== id;
   pageEl.hidden = false; pageEl.scrollTop = 0;
-  // (from a clip: its last frame shows the page laid out for another window's size, so the page fades in over it)
-  if (fade && !REDUCED) { pageEl.style.transition = 'none'; pageEl.style.opacity = '0'; void pageEl.offsetWidth; pageEl.style.transition = 'opacity .45s ease'; }
-  else pageEl.style.transition = '';
+  // (from a clip: its last frame shows the page laid out for another window's size, larger than life, so it can't line up
+  // with the page itself. The clip carries on into the screen (clips.js through) as the page settles over it from a
+  // little larger: one push through the screen, not two pictures of the page)
+  if (fade && !REDUCED) {
+    pageEl.style.transition = 'none'; pageEl.style.opacity = '0'; pageEl.style.transform = 'scale(1.06)'; void pageEl.offsetWidth;
+    pageEl.style.transition = 'opacity .55s ease-out, transform .8s cubic-bezier(.2,.6,.25,1)';
+    pageEl.style.transform = '';
+    CLIPS?.through();
+    setTimeout(() => { if (pageOpen) pageEl.style.transition = ''; }, 850);
+  } else pageEl.style.transition = '';
   pageEl.style.opacity = '1';
   pageEl.classList.add('is-open'); pageOpen = true; diving = false;
   PAGES?.play(id);
@@ -4333,9 +4340,25 @@ function waitNote(text) {
 }
 /** A visit as video (clips.js): the walk in plays over the scene and ends on the room's screen, where its page fades in
  *  (airside: the card). If the clip can't play, the live walk instead. */
+/** a Skip button while a walk plays (the upstairs rooms are half a minute away): straight to where it ends */
+let skipBtn = null;
+function showSkip(on) {
+  if (!skipBtn) {
+    skipBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'clip-skip glass', hidden: true, innerHTML: 'Skip <span aria-hidden="true">&rsaquo;</span>' });
+    skipBtn.setAttribute('aria-label', 'Skip the walk');
+    skipBtn.addEventListener('click', () => { CLIPS.skip(); showSkip(false); });
+    document.body.append(skipBtn);
+  }
+  clearTimeout(skipBtn._t);
+  if (on) skipBtn._t = setTimeout(() => { skipBtn.hidden = false; requestAnimationFrame(() => skipBtn.classList.add('is-on')); }, 1200);   // (once the walk is under way)
+  else { skipBtn.classList.remove('is-on'); skipBtn.hidden = true; }
+}
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && skipBtn && !skipBtn.hidden) { CLIPS.skip(); showSkip(false); } });
 async function clipVisit(id) {
   startVisit(id); CLIP_VISIT = id;   // (the camera held where it is, under the clip as it fades in)
+  showSkip(true);
   const ok = await CLIPS.play(id, 'in', { fade: !NO3D, rate: REDUCED ? 4 : 1, onShown: () => { if (CLIP_VISIT === id) clipCover = true; } });
+  showSkip(false);
   if (!ok) {
     CLIPS.hide(); clipCover = false; CLIP_VISIT = null; mode = 'walk'; activeRoom = null; html.classList.remove('in-room');
     if (READY3D || !NO3D) enterRoom(id);   // (CLIPS.has is false for it now: the live walk)
@@ -4351,7 +4374,9 @@ async function leaveClip() {
   backBtn.hidden = true; hideCard(); hideTip(); follow = null;
   if (id !== 'C') closePage(); else history.replaceState(null, '', location.pathname + location.search);
   mode = 'moving';
+  showSkip(true);
   await CLIPS.play(id, 'out', { rate: REDUCED ? 4 : 1 });
+  showSkip(false);
   clipCover = false;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   CLIPS.hide(!NO3D);
@@ -4374,7 +4399,8 @@ function filmRoom(id, until = READY3D_P) {
  *  view (filmed wider than the fly-in's, as the live camera widens: portraitFov) */
 function arrivedClips() {
   if (!CLIPS) return;
-  if (NO3D) CLIPS.reception();
+  // (upright, reception's own clip covers the film's last frame: the film is let go of, its videos' memory with it)
+  if (NO3D) { FILM?.dropDescent(); CLIPS.reception().then((ok) => { if (ok) FILM?.remove(); }); }
   setTimeout(() => CLIPS.prefetch(NO3D ? ['A', 'B', 'D', 'S', 'C'] : ['A', 'B', 'D', 'S']), 1500);
 }
 /** door C: down the corridor, out of the back doors and up over the school's ramp */
@@ -4517,6 +4543,9 @@ function setHover(id) {
 // ---------------------------------------------------------------- door chooser and Explore menu (as on the Ground School site)
 const doorsNav = document.getElementById('doors'), exploreNav = document.getElementById('explore'), exploreToggle = document.getElementById('exploreToggle');
 doorsNav.addEventListener('click', (e) => { const b = e.target.closest('[data-room]'); if (b) enterRoom(b.dataset.room); });
+// (a finger down on a room's button: its clip starts loading in full, the moment before the click; on a phone only the
+// first bytes of each were loaded ahead, clips.js warm)
+addEventListener('pointerdown', (e) => { const b = e.target.closest?.('[data-room], [data-go]'); const id = b?.dataset.room || b?.dataset.go; if (id && CLIPS && (id !== 'C' || NO3D)) CLIPS.warm(id); }, { passive: true, capture: true });
 function setDoorsVisible(on) {
   if (on === !doorsNav.hidden && doorsNav.classList.contains('is-open') === on) return;
   if (on) { doorsNav.hidden = false; requestAnimationFrame(() => doorsNav.classList.add('is-open')); }
@@ -5009,7 +5038,7 @@ const FOV = 42;
 function portraitFov(dt) {
   const a = camera.aspect;
   let want = FOV;
-  if (a < 0.95 && (REC ? inSchool() : indoors) && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
+  if (a < 0.95 && (REC ? REC.rooms && inSchool() : indoors) && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
   if (mode !== 'walk' && activeRoom !== 'C') return;
   if (Math.abs(camera.fov - want) < 0.01) { if (camera.fov !== want) { camera.fov = want; camera.updateProjectionMatrix(); } return; }
   camera.fov += (want - camera.fov) * Math.min(1, dt * 3);

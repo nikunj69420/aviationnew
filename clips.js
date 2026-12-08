@@ -9,11 +9,15 @@
 // createClips({ before, note, big }) -> {     (big: 1440 allowed, where the screen has the pixels)
 //   ready: Promise<bool>       the list is here
 //   has(id)                    a clip of this visit for this screen's shape
-//   prefetch(ids)              the clips loading ahead, one after another
+//   prefetch(ids)              the clips loading ahead, one after another (not on a phone, or with data saver: there
+//                              each loads once a finger is on its button, warm)
+//   warm(id)                   this visit's clip loading now (a finger down on its button)
 //   play(id, dir, { fade, onShown }): Promise<bool>  'in' or 'out' plays over the page (onShown: once it covers it);
 //                              true once it has played through. The clip stays on screen, on its last frame, until hide()
 //   reception(): Promise<bool> (phones held upright, with no 3D) reception's own view, kept under the rest
 //   hide(fade)                 every clip but reception's off the screen
+//   skip()                     the clip playing jumps to its last frame (it ends there, as if played through)
+//   through()                  the clip on top (ended, on its last frame) pushes on in, as the page takes over
 // }
 
 const once = (el, ev) => new Promise((r) => el.addEventListener(ev, r, { once: true }));
@@ -38,10 +42,15 @@ export function createClips({ before = null, note = () => () => {}, big = true }
   const url = (id, dir, s) => `video/r${id}-${dir}-${s}.mp4?v=${man.v}`;
   const has = (id, s = shape()) => !!(s && man.shapes[s]?.includes(id) && !failed.has(id));
 
-  // (ahead of time: each clip's video made and left to load, preload=auto, the browser buffering as it sees fit)
+  // (ahead of time: each clip's video made and left to load, preload=auto, the browser buffering as it sees fit. Not on
+  // a phone or with data saver on: every video element waiting holds a decoder and its frames (and even preload=metadata
+  // fetches a couple of megabytes each), so there a visit's clip loads once a finger is on its button (warm), the
+  // moment before the click, and only the rooms visited cost any data or memory)
+  const light = !big || !!navigator.connection?.saveData;
   const els = new Map();
   async function prefetch(ids) {
     await ready;
+    if (light) return;
     const s = shape();
     for (const id of ids) {
       const key = `${id}-in-${s}`;
@@ -50,10 +59,18 @@ export function createClips({ before = null, note = () => () => {}, big = true }
       await Promise.race([once(v, 'canplaythrough'), once(v, 'error'), new Promise((r) => setTimeout(r, 12000))]);
     }
   }
+  function warm(id) {
+    if (!man) return;
+    const s = shape(), key = `${id}-in-${s}`;
+    if (!has(id, s)) return;
+    let v = els.get(key);
+    if (!v) { v = video(url(id, 'in', s)); els.set(key, v); }
+    else if (v.preload !== 'auto') { v.preload = 'auto'; v.load(); }
+  }
   let base = null;   // (reception's view, on a phone with no 3D)
-  function video(src) {
+  function video(src, preload = 'auto') {
     const v = document.createElement('video');
-    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.disablePictureInPicture = true;
+    v.muted = true; v.playsInline = true; v.preload = preload; v.disablePictureInPicture = true;
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
     v.src = src;
     layer.append(v);
@@ -67,6 +84,7 @@ export function createClips({ before = null, note = () => () => {}, big = true }
     const key = `${id}-${dir}-${s}`;
     let v = els.get(key);
     if (!v) { v = video(url(id, dir, s)); els.set(key, v); }
+    else if (v.preload !== 'auto') { v.preload = 'auto'; v.load(); }   // (only its first bytes so far)
     let done = () => {};
     try {
       if (v.readyState < 3) {
@@ -116,6 +134,17 @@ export function createClips({ before = null, note = () => () => {}, big = true }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && playing && playing.paused && !playing.ended) playing.play().catch(() => {});
   });
+  function skip() {
+    const v = playing;
+    if (!v || v.ended || !isFinite(v.duration)) return false;
+    v.currentTime = v.duration;   // ('ended' follows, and the visit goes on from the last frame)
+    if (v.paused) v.play().catch(() => {});
+    return true;
+  }
+  function through() {
+    const v = [...layer.children].reverse().find((o) => o !== base && o.classList.contains('is-on'));
+    if (v) { void v.offsetWidth; v.classList.add('is-through'); }
+  }
   async function reception() {
     await ready;
     if (shape() !== 'p' || !has('R', 'p')) return false;
@@ -123,5 +152,5 @@ export function createClips({ before = null, note = () => () => {}, big = true }
     if (ok) base = els.get(`R-in-p`);
     return ok;
   }
-  return { ready, has: (id) => !!man && has(id), prefetch, play, hide, reception, shape };
+  return { ready, has: (id) => !!man && has(id), prefetch, warm, play, hide, skip, through, reception, shape };
 }

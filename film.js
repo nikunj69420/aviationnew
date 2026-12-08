@@ -12,6 +12,7 @@
 //   playWalk(): Promise<bool>     c plays through
 //   walkTime(), walkEnded()       where c is (s), whether it's done
 //   update(shown)                 each frame: whether the film is the picture (it fades off where the 3D takes over)
+//   dropDescent()                 a let go of (at reception, where it's never shown again)
 //   remove()
 // }
 
@@ -67,6 +68,23 @@ export function createFilm({ after, small = false, portrait = false, onProgress 
   });
 
   let shownLast = null;
+  // (a fly-in whose stream stops coming in, now and then: nudged once; still stuck, the visit goes on to reception
+  // rather than holding on that frame. Not counted while the tab is in the background, where video pauses anyway)
+  let stuck = false;
+  function watchStall() {
+    let last = -1, still = 0, nudged = false;
+    const iv = setInterval(() => {
+      if (c.ended || c.paused || !c.src) { clearInterval(iv); return; }
+      if (document.visibilityState !== 'visible' || c.currentTime !== last) { last = c.currentTime; still = 0; return; }
+      still += 0.5;
+      if (!nudged && still >= 2.5) { nudged = true; still = 0; console.warn('film: the fly-in stalled; nudging it'); c.currentTime = c.currentTime + 0.001; c.play().catch(() => {}); }
+      else if (nudged && still >= 4) {
+        console.warn('film: the fly-in is stuck; on to reception');
+        clearInterval(iv); stuck = true; c.pause();
+        if (isFinite(c.duration)) c.currentTime = Math.max(0, c.duration - 0.05);   // (its last frame: reception, once it's here)
+      }
+    }, 500);
+  }
   return {
     ready,
     get take() { return man?.take; },
@@ -82,13 +100,17 @@ export function createFilm({ after, small = false, portrait = false, onProgress 
       if (c.currentTime !== 0) { c.currentTime = 0; await once(c, 'seeked'); }
       try { await c.play(); } catch (e) { return false; }
       a.classList.add('is-gone'); setTimeout(() => a.pause(), 600);   // (c is under it, already moving: a fades off)
+      watchStall();
       return true;
     },
     walkTime() { return c.currentTime; },
-    walkEnded() { return c.ended; },
+    walkEnded() { return c.ended || stuck; },
     update(shown) {
       if (shown !== shownLast) { shownLast = shown; wrap.classList.toggle('is-off', !shown); }
     },
+    /** the descent let go of (at reception: it's never shown again, and its decoder and frames are memory a phone needs.
+     *  Not while the fly-in plays, to keep anything from touching its stream) */
+    dropDescent() { a.pause(); a.removeAttribute('src'); a.load(); },
     remove() { wrap.remove(); for (const v of [a, c]) { v.pause(); v.removeAttribute('src'); v.load(); } },
   };
 }
