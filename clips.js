@@ -89,7 +89,11 @@ export function createClips({ before = null, note = () => () => {}, big = true }
     try {
       if (v.readyState < 3) {
         done = note();   // ("Opening the door…" while it loads, if it takes a moment)
+        // (a video loaded ahead but never played may have been set aside by the browser, its loading stopped until it
+        // plays: so it plays, unseen, until it can, and is wound back to its start below)
+        v.play().catch(() => {});
         await Promise.race([once(v, 'canplay'), once(v, 'error'), new Promise((r) => setTimeout(r, 20000))]);
+        v.pause();
       }
       if (v.error || v.readyState < 2) throw new Error('clip would not load: ' + key);
       if (v.currentTime !== 0) { v.currentTime = 0; await once(v, 'seeked'); }
