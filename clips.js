@@ -106,7 +106,7 @@ export function createClips({ before = null, note = () => () => {}, big = true }
       for (const [k, o] of els) if (o !== v && o !== base && o.classList.contains('is-on')) setTimeout(() => { o.classList.remove('is-on'); o.pause(); }, 120);
       if (dir === 'in' && id !== 'R' && !els.has(`${id}-out-${s}`)) els.set(`${id}-out-${s}`, video(url(id, 'out', s)));   // (the way back, loading while this plays)
       playing = v;
-      if (!v.ended) await Promise.race([once(v, 'ended'), once(v, 'error')]);
+      if (!v.ended) await Promise.race([once(v, 'ended'), once(v, 'error'), stall(v)]);
       if (playing === v) playing = null;
       if (v.error) throw v.error;
       return true;
@@ -117,6 +117,21 @@ export function createClips({ before = null, note = () => () => {}, big = true }
       v.classList.remove('is-on');
       return false;
     }
+  }
+  /** resolves if the clip stops moving (its stream stalls, now and then): nudged once; still stuck, it's taken as
+   *  played through, so a visit never holds on one frame (the page, or reception, takes over). Not counted while the tab
+   *  is in the background, where video pauses anyway */
+  function stall(v) {
+    return new Promise((res) => {
+      let last = -1, still = 0, nudged = false;
+      const iv = setInterval(() => {
+        if (v.ended || v.error || !v.src) { clearInterval(iv); return; }
+        if (document.visibilityState !== 'visible' || v.currentTime !== last) { last = v.currentTime; still = 0; return; }
+        still += 0.5;
+        if (!nudged && still >= 2.5) { nudged = true; still = 0; console.warn('clip stalled; nudging it'); v.currentTime = v.currentTime + 0.001; v.play().catch(() => {}); }
+        else if (nudged && still >= 4) { console.warn('clip stuck; going on'); clearInterval(iv); v.pause(); res(); }
+      }, 500);
+    });
   }
   /** hides every clip but reception's (fade: over a quarter of a second, from the picture beneath taking over) */
   function hide(fade = false) {
