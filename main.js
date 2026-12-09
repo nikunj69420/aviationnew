@@ -16,7 +16,7 @@ import { initPages, embeddedFontCSS } from './pages.js';
 import { startStreets, orderStreets } from './streets.js';
 import { gradeSky, buildLamps, buildClouds, buildBirds, createBloom } from './dusk.js';
 import { buildOutskirts, FIELDS_GLSL } from './outskirts.js';
-import { TOWN_BOUNDS, TOWN_GLSL } from './town.js';
+import { TOWN_BOUNDS, TOWN_GLSL, CITY_BIG } from './town.js';
 import { capTextures, matte, releaseUploaded } from './gpu.js';
 import { LOW_MEM, HANDHELD, markLowMemory, texCap } from './tier.js';
 import { facadeFinish } from './facade.js';
@@ -223,7 +223,7 @@ try {
 // (with the film: the map at the clip's own scale as the screen shows it, cropped to cover, so its streets land on the
 // filmed ones; the 3D hand-over takes its height from the map's scale, so it matches either way)
 const MAP_RANGE = FILM_WANTED ? Math.max(innerWidth, innerHeight) * INTRO_VIEW.range / (Math.max(FILM_SHAPE.vw, FILM_SHAPE.vh) * FILM_SHAPE.k) : INTRO_VIEW.range;
-const streets = startStreets({ canvas: document.getElementById('streets'), mapUrl: 'data/streets_3d.json', ...INTRO_VIEW, range: MAP_RANGE, eta: FILM_WANTED ? 4500 : LOAD_ETA - performance.now() });
+const streets = startStreets({ canvas: document.getElementById('streets'), mapUrl: CITY_BIG ? 'data/streets_3d_big.json' : 'data/streets_3d.json', ...INTRO_VIEW, range: MAP_RANGE, eta: FILM_WANTED ? 4500 : LOAD_ETA - performance.now() });
 // the loading screen's own read-out (index.html .loader__ui): runway edge lights that come on as it loads, and a figure.
 // It only ever moves forward (the stages report out of order now and then)
 if (streets) {
@@ -1082,7 +1082,7 @@ const READY3D_P = new Promise((r) => { ready3D = r; });
 function load3D() {
   if (LOAD3D) return LOAD3D;
   LITE = FILM_LIVE;
-  if (LITE) TOWN_STANDIN_P = fetch('data/town_standin.json').then((r) => r.json()).catch((e) => { console.warn('town stand-in', e); return null; });
+  if (LITE) TOWN_STANDIN_P = fetch(CITY_BIG ? 'data/town_standin_big.json' : 'data/town_standin.json').then((r) => r.json()).catch((e) => { console.warn('town stand-in', e); return null; });
   else IMPOSTORS();
   if (DEBUG) (window.__loadLog ||= []).push(`3D LOAD START${LITE ? ' (lite: the town as blocks, the school first)' : ''} ${((performance.now() - T0) / 1000).toFixed(1)}s`);
   if (LITE) return (LOAD3D = schoolFirst().catch((e) => console.error(e)));
@@ -1774,7 +1774,7 @@ async function build() {
   // (the real streets switch on in the loading screen's order; the town's generated streets are scattered through it)
   // (the street lamps come on in the order the loading screen drew their streets: the same set, the same order)
   const net = streetNet(), lampStreets = orderStreets(net);
-  if (DEBUG) fetch('data/streets_3d.json').then((r) => r.json()).then((f) => {
+  if (DEBUG) fetch(CITY_BIG ? 'data/streets_3d_big.json' : 'data/streets_3d.json').then((r) => r.json()).then((f) => {
     if (JSON.stringify(f.lines) !== JSON.stringify(net.lines)) console.warn('loading map: data/streets_3d.json is out of date with the 3D streets (' + f.lines.length + ' lines saved, ' + net.lines.length + ' laid): save __dbg.streetNet() into it');
     else console.info('loading map: matches the 3D streets,', net.lines.length, 'lines');
   }).catch(() => console.warn('loading map: data/streets_3d.json missing'));
@@ -3571,6 +3571,10 @@ function buildLandside(M, P) {
   const pick = (list) => list[(rnd() * list.length) | 0];
   const taxi = () => (rnd() < 0.5 ? 'vehicle7' : 'car_taxi'), rick = () => (rnd() < 0.6 ? 'car_auto' : 'vehicle4');
   const SLOW = { vehicle4: 0.6, car_auto: 0.6, car_scooter: 0.75 };
+  // (filming, ?record: every vehicle at full detail, all the time. A moving car swapped from its light LOD (a box with
+  // its sides photographed on, blocky from an angle) to its model as the camera came near, and in the film a van-like
+  // box turned into a car on the main road. Cost is no matter there)
+  const FULL = !!REC, lod = (v) => (FULL ? '' : v);
   const placed = [];   // [type, variant, x, z, yaw]
   // terminal kerb: taxis, a police car, private cars dropping off
   for (let x2 = -60; x2 < 60; x2 += 7 + rnd() * 5) placed.push([rnd() < 0.4 ? taxi() : pick(CARS), '', x2, L.kerb.z0 + 2.2, 0]);
@@ -3578,7 +3582,7 @@ function buildLandside(M, P) {
   // the school's car park: full detail, it's on the walk in
   for (const z of apRows) for (let x2 = ap.x0 + 3.25; x2 <= ap.x1 - 3; x2 += 2.5) if (rnd() < 0.7) placed.push([pick(CARS), '', x2, z + 2.5, z === apRows[0] ? Math.PI / 2 : -Math.PI / 2]);
   // the big car park: light LODs
-  for (const rz2 of rows) for (let x2 = pk.x0 + 5.25; x2 <= pk.x1 - 5; x2 += 2.5) if (Math.abs(x2) > pk.gap + 7 && rnd() < 0.72) placed.push([pick(CARS), '_lod', x2, rz2 + 2.5, rnd() < 0.5 ? Math.PI / 2 : -Math.PI / 2]);
+  for (const rz2 of rows) for (let x2 = pk.x0 + 5.25; x2 <= pk.x1 - 5; x2 += 2.5) if (Math.abs(x2) > pk.gap + 7 && rnd() < 0.72) placed.push([pick(CARS), lod('_lod'), x2, rz2 + 2.5, rnd() < 0.5 ? Math.PI / 2 : -Math.PI / 2]);
 
   // moving traffic: straight lanes, plus cars going round the terminal loop
   const lanes = [
@@ -3601,7 +3605,7 @@ function buildLandside(M, P) {
     for (let k = 0; k < ln.n; k++) {
       // (autorickshaws, more of them on the town's roads; scooters, as Indian traffic has; the rest cars)
       const r2 = rnd(), type = r2 < (ln.rick ?? 0.08) ? rick() : r2 < (ln.rick ?? 0.08) + 0.12 ? 'car_scooter' : pick(CARS);
-      cars.push({ ln, len, yaw, type, variant: ln.v0, s: (k + rnd() * 0.6) / ln.n * len, v: ln.v * (SLOW[type] ?? 0.85 + rnd() * 0.3) });
+      cars.push({ ln, len, yaw, type, variant: lod(ln.v0), s: (k + rnd() * 0.6) / ln.n * len, v: ln.v * (SLOW[type] ?? 0.85 + rnd() * 0.3) });
     }
   }
   const loopLen = loop.getLength();
@@ -3612,7 +3616,7 @@ function buildLandside(M, P) {
   const counts = {};
   const key = (t, v) => t + v;
   const add = (k) => { counts[k] = (counts[k] ?? 0) + 1; };
-  for (const c of cars) { add(key(c.type, c.variant)); if (!c.variant) add(key(c.type, '_lod')); }
+  for (const c of cars) { add(key(c.type, c.variant)); if (!c.variant && !FULL) add(key(c.type, '_lod')); }
   for (const [t, v] of placed) add(key(t, v));
   const fleets = {}, next = {};
   for (const k of Object.keys(counts)) {
@@ -3651,8 +3655,8 @@ function buildLandside(M, P) {
       if (c.loop) { loop.getPointAt(c.s / c.len, p3); loop.getTangentAt(c.s / c.len, t3); x = p3.x; z = p3.z; yaw = heading(t3.x, t3.z); }
       else { const u = c.s / c.len, { a, b } = c.ln; x = a[0] + (b[0] - a[0]) * u; z = a[1] + (b[1] - a[1]) * u; yaw = c.yaw; }
       const d2 = (x - cp.x) ** 2 + (z - cp.z) ** 2 + cp.y * cp.y, near = d2 < NEAR2;
-      if (d2 > 750 * 750) continue;   // (past here a car is a pixel or two: not drawn)
-      const k = key(c.type, c.variant || near ? c.variant : '_lod');
+      if (!FULL && d2 > 750 * 750) continue;   // (past here a car is a pixel or two: not drawn; filming, every one is, so none pops in)
+      const k = key(c.type, FULL || c.variant || near ? c.variant : '_lod');
       fleets[k].set(used[k]++, x, z, yaw);
     }
     for (const k in fleets) { fleets[k].count(used[k]); fleets[k].commit(); }
@@ -3741,7 +3745,7 @@ function facilityRoads(M, P) {
       (spots[t] ||= []).push([x, z + 2.5, z === p0.z0 + 2 ? Math.PI / 2 : -Math.PI / 2]);
     }
     for (const [t, list] of Object.entries(spots)) {
-      const fleet = makeFleet(fitParts(t, 'x', VEH[t][0], VEH[t][1], '_lod'), list.length);
+      const fleet = makeFleet(fitParts(t, 'x', VEH[t][0], VEH[t][1], REC ? '' : '_lod'), list.length);   // (filming: full detail)
       list.forEach(([x, z, r], i) => fleet.set(i, x, z, r)); fleet.commit();
     }
   });
@@ -3870,6 +3874,13 @@ function buildCity(M, P) {
   const okT = (x, z, w, d) => inOpeningView(x, z) && clearT(x, w) && !descent(x, z, w) && offStreet(x, z, Math.max(w, d) / 2 + 1);
   for (const z of [rz + 40, rz + 94]) { const pk = rowPick([]); row({ z, x0: -580, x1: 150, yaw: Math.PI, ok: okT, pick: (k, x) => pk(x, z) }); }
   hero.forEach((h, i) => { const ht = { ...HOTELS, ...BLD }[h[0]] ?? 99; if (quiet(h[1], h[2]) && ht > LOW_H) h[0] = LOW[i % LOW.length]; });
+  // ?city=big (filmed for the intro): towers wherever the business districts are (a few broad clusters, ragged at
+  // their edges), never round the school or under the approach paths; mid-rise everywhere else
+  const bigTowers = (x, z) => {
+    if (quiet(x, z) || Math.hypot(x - L.acad.x, z - L.acad.z) < 600 || (Math.abs(x) > L.rwy.x1 - 200 && Math.abs(z - L.rwy.z) < 650)) return false;
+    const n = 0.55 * Math.sin(x / 520 + 0.7) * Math.sin(z / 430 - 1.1) + 0.3 * Math.sin(x / 233 - z / 317 + 2.1) + 0.15 * Math.sin(x / 97 + z / 113);
+    return n > 0.12;
+  };
   // (these join the town as impostors, at their real size, and become their real models along the camera's path)
   const keep = hero.map(([, x, z, , r]) => [x, z, r ?? 32]);
 
@@ -3934,11 +3945,12 @@ function buildCity(M, P) {
     map: CITY_MAP, inMap: (x, z) => z > rz + 30 && z < 2950 && Math.abs(x) < 3300,
     // a mid-sized town: busy along the main road, round the school and for a few hundred metres south of the road (the
     // way into town from the airport); quieter and lower beyond; its towers in two clusters, east and west of the school
-    busy: (x, z) => Math.max(1 - THREE.MathUtils.smoothstep(Math.abs(z - rz), 160, 420),
+    busy: CITY_BIG ? () => 1 : (x, z) => Math.max(1 - THREE.MathUtils.smoothstep(Math.abs(z - rz), 160, 420),
       z > rz ? 1 - THREE.MathUtils.smoothstep(z - rz, 380, 760) : 0,
       1 - THREE.MathUtils.smoothstep(Math.hypot(x - L.acad.x, z - L.acad.z), 300, 650)),
-    towers: (x, z) => !quiet(x, z) && (Math.hypot(x - 620, z - (rz + 330)) < 380 || Math.hypot(x + 950, z - (rz + 260)) < 260),
-    quiet, inView: inOpeningView,
+    towers: CITY_BIG ? bigTowers : (x, z) => !quiet(x, z) && (Math.hypot(x - 620, z - (rz + 330)) < 380 || Math.hypot(x + 950, z - (rz + 260)) < 260),
+    // (?city=big: built up plot after plot everywhere, its towers in business districts across the city)
+    quiet, inView: CITY_BIG ? () => true : inOpeningView, big: CITY_BIG,
   });
   if (DEBUG) window.__city = city;
   TOWN_TREES = treeSpots.slice(trees0).map(([x, z, palm]) => [Math.round(x * 10) / 10, Math.round(z * 10) / 10, palm ? 1 : 0]);

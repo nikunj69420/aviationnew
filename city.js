@@ -537,6 +537,8 @@ export function buildCity(o) {
   // how likely a plot is built on, from the town's density map (town.js); in view, full well before the map's own 1
   const built = (d, x, z) => (dense(x, z) ? Math.min(1, d * 1.8) : d * 1.15);
   // (round the ground school only low-rise, up to four storeys: o.quiet; towers only in the two clusters)
+  // (o.big: a skyline. Where towers may stand they mostly do, and they reach higher)
+  if (o.big) for (const q of TYPES) if (q[1] >= 34) q[2] *= 6;
   const maxH = (x, z) => (o.quiet?.(x, z) ? (TOWN_NEW ? 22 : 15) : o.towers?.(x, z) ? Infinity : busy(x, z) > 0.65 ? 42 : busy(x, z) > 0.3 ? 24 : 18);
   const poolFor = (x, z, base) => { const m = maxH(x, z), p = base.filter((q) => q[1] <= m); return p.length ? p : base.filter((q) => q[1] <= 18); };
   /** a lot left open: a garden, lawn and a few trees; never bare ground (from the air that read as a dark empty
