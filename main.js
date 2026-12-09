@@ -84,7 +84,7 @@ if (FILM_WANTED) for (const b of document.querySelectorAll('[data-go="overview"]
 // the passenger terminal is built in code (terminal_new.js); ?terminal=old brings back the earlier terminal2 model
 const TERMINAL_NEW = new URLSearchParams(location.search).get('terminal') !== 'old';
 // the landside roads' layout (roads_new.js: crossroads, rounded mouths, crossings, signals, a foot overbridge); ?roads=old for the earlier one
-const ROADS_NEW = new URLSearchParams(location.search).get('roads') === 'new';   // (live site: the earlier layout until the new one is finished; ?roads=new to see it)
+const ROADS_NEW = new URLSearchParams(location.search).get('roads') !== 'old';
 // the maintenance hangars, built in code with their interiors (hangars_new.js); ?hangars=old for the earlier model
 const HANGARS_NEW = new URLSearchParams(location.search).get('hangars') !== 'old';
 // ?bake=impostors: photograph the town's building models into impostors/ (with tools/bake_receiver.py running)
