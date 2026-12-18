@@ -11,6 +11,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { heroFinish } from './hero.js';
 import { capTextures } from './gpu.js';
 import { BitmapTextureLoader, getKTX2 } from './bitmaps.js';
+import { ROOMS as CAMPUS_ROOMS, FLOORS_INFO, partByCode } from './campus.js';
 
 let scene = null;     // the building's group (every helper's default parent)
 let renderer = null;
@@ -258,9 +259,9 @@ function makeTextures(logoWhite) {
     g.strokeStyle = 'rgba(255,255,255,0.08)'; g.lineWidth = 3;
     g.strokeRect(36, 36, w - 72, h - 72);
     g.fillStyle = '#f2f4f8';
-    g.font = FONT(500, 250, DISPLAY);
+    g.font = FONT(500, letter.length > 2 ? 132 : 250, DISPLAY);   // (a room code, F2-07: smaller)
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-    g.fillText(letter, w / 2, 470);
+    g.fillText(letter, w / 2, 470, w - 60);
     g.fillStyle = '#00a2e5'; g.fillRect(w / 2 - 34, 516, 68, 4);
     g.fillStyle = 'rgba(242,244,248,0.85)';
     g.font = FONT(700, 27);
@@ -275,8 +276,8 @@ function makeTextures(logoWhite) {
     g.fillStyle = '#f4f3ef'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#111c44'; g.fillRect(0, 0, h, h);
     g.fillStyle = '#f4f3ef';
-    g.font = FONT(500, 140, DISPLAY); g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(letter, h / 2, h / 2 + 6);
+    g.font = FONT(500, letter.length > 2 ? 62 : letter.length > 1 ? 96 : 140, DISPLAY); g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(letter, h / 2, h / 2 + 6, h - 16);
     g.fillStyle = '#111c44'; g.textAlign = 'left';
     g.font = FONT(700, name.length > 12 ? 78 : 92);
     g.fillText(name, h + 40, h / 2 + 4, w - h - 60);
@@ -571,6 +572,12 @@ const LOBBY = { x0: -8, x1: 8, z0: 0, z1: -14, h: 3.6 };
 // the lift in the lobby's back-right corner: the car (centre x, z) rides between the ground floor and the first floor
 // (FF, the upper storey's floor at y 4.4); its doors face the lobby (-x) on both floors
 const LIFT = { x: 9.2, z: -12.6, w: 2.2, d: 1.9, door: 1.1, dh: 2.2, ff: 4.4 };
+// The campus (AviationSpot360_Virtual_Aviation_Academy_Blueprint.pdf): four floors, G to 3, each 4.4 m (?floors=2:
+// the earlier two-storey school). The storeys above the first are built in buildUpperFloor.
+export const FLOORS = /[?&]floors=2(&|$)/.test(location.search) ? 2 : 4;
+export const STOREY = LIFT.ff;
+const TOP_Y = STOREY * FLOORS + 0.2;                     // the top of the cladding (the two-storey school's: 9.0)
+const FLOOR_KEYS = ['G', 'F', '2', '3'].slice(0, FLOORS); // the lift's landings (F: the first floor)
 // the first floor (building space at y = LIFT.ff): DGCA Online Classes (left), Self-study & Mentorship (front right),
 // the landing hall between them and the lift; the facade's ribbon windows light both rooms
 const FF = { h: 3.9, x0: -13.6, x1: 13.6, front: -0.35, back: -22.6, mid: -1.3, studyBack: -10.6, hallBack: -14.6, liftWall: 8.0 };
@@ -669,26 +676,42 @@ function buildExterior() {
   clad(7.2, 4.4, 0.8, -4.4, 2.2, -22.6);
   clad(7.2, 4.4, 0.8, 4.4, 2.2, -22.6);
   clad(1.6, 1.4, 0.8, 0, 3.7, -22.6);
-  dropFace(clad(28, 4.6, 23, 0, 6.7, -11.5), 3);
-  if (!SCHOOL_NEW) roof(28, 23, 9.0, -11.5);   // (the new design's wing covers the roof)
+  dropFace(clad(28, TOP_Y - 4.4, 23, 0, (4.4 + TOP_Y) / 2, -11.5), 3);
+  if (!SCHOOL_NEW) roof(28, 23, TOP_Y, -11.5);   // (the new design's wing covers the roof)
   box(16, 0.8, 0.5, M.claddingDeep, 0, 4.0, -0.25);   // lobby fascia
   // front lining between glass and side blocks
   box(2, 3.6, 0.3, M.claddingPlain, -7, 1.8, -0.15);
   box(2, 3.6, 0.3, M.claddingPlain, 7, 1.8, -0.15);
 
-  // Upper storey: ribbon windows with vertical fins, logo panel in the middle
-  for (const side of [-1, 1]) {
-    const cx = side * 8.9, w = 9;
-    panel(w, 3.2, M.upperView, cx, 6.6, 0.02, '+z');
-    panel(w, 3.2, M.glass, cx, 6.6, 0.05, '+z');
-    box(w, 0.08, 0.12, M.mullion, cx, 5.0, 0.06);
-    box(w, 0.08, 0.12, M.mullion, cx, 8.2, 0.06);
-    box(w, 0.06, 0.08, M.mullion, cx, 7.45, 0.06);
-    for (let i = 0; i <= 6; i++) box(0.1, 3.3, 0.55, M.claddingDeep, cx - w / 2 + (w / 6) * i, 6.6, 0.28).rotation.y = SCHOOL_NEW ? side * 0.55 : 0;
+  // Upper storeys: ribbon windows with vertical fins either side, a panel in the middle (the logo on the first floor's;
+  // a cyan line across the others), a slim band at each floor above the first
+  for (let k = 1; k < FLOORS; k++) {
+    const y = STOREY * k + 2.2;
+    for (const side of [-1, 1]) {
+      const cx = side * 8.9, w = 9;
+      panel(w, 3.2, M.upperView, cx, y, 0.02, '+z');
+      panel(w, 3.2, M.glass, cx, y, 0.05, '+z');
+      box(w, 0.08, 0.12, M.mullion, cx, y - 1.6, 0.06);
+      box(w, 0.08, 0.12, M.mullion, cx, y + 1.6, 0.06);
+      box(w, 0.06, 0.08, M.mullion, cx, y + 0.85, 0.06);
+      for (let i = 0; i <= 6; i++) box(0.1, 3.3, 0.55, M.claddingDeep, cx - w / 2 + (w / 6) * i, y, 0.28).rotation.y = SCHOOL_NEW ? side * 0.55 : 0;
+    }
+    box(8.6, 3.6, 0.36, M.claddingDeep, 0, y, 0.18);
+    if (k > 1) {
+      box(28.1, 0.28, 0.16, M.claddingDeep, 0, STOREY * k, 0.08);
+      box(6.4, 0.07, 0.02, M.cyanLine, 0, y - 0.9, 0.37);
+    }
   }
-  box(8.6, 3.6, 0.36, M.claddingDeep, 0, 6.6, 0.18);
   const logo = panel(6.8, 6.8 * (473 / 1564), M.logo, 0, 6.6, 0.37, '+z', scene, { cast: false, receive: false });
   logo.renderOrder = 2;
+  // the top floor's back looks out over the airfield: the ATC deck's glass (buildUpperFloor), mullions every 1.6 m
+  if (FLOORS > 2) {
+    const y = STOREY * (FLOORS - 1) + 2.2, xa = -13.4, xb = 5.4;
+    panel(xb - xa, 3.2, M.upperView, (xa + xb) / 2, y, -23.02, '-z');
+    panel(xb - xa, 3.2, M.glass, (xa + xb) / 2, y, -23.05, '-z');
+    for (const yy of [y - 1.6, y + 1.6]) box(xb - xa, 0.08, 0.12, M.mullion, (xa + xb) / 2, yy, -23.06);
+    for (let x = xa; x <= xb + 0.01; x += (xb - xa) / 12) box(0.08, 3.2, 0.14, M.mullion, x, y, -23.07);
+  }
 
   // Side-block windows on the ground floor
   for (const side of [-1, 1]) {
@@ -811,7 +834,7 @@ function buildWing() {
   const at = (s, c, upper) => {
     const a = Math.abs(s), u = a > TIP ? (a - TIP) / (1 - TIP) : 0, k = 1 - 0.55 * u;
     const x = Math.sign(s) * (a <= TIP ? a * S : TIP * S + (1 - TIP) * S * u * (1 - 0.45 * u));
-    const ch = chord(s), y0 = 9.9 + 1.2 * (1 - c) ** 2 + 3.2 * u * u, h = yt(c) * ch * k;
+    const ch = chord(s), y0 = TOP_Y + 0.9 + 1.2 * (1 - c) ** 2 + 3.2 * u * u, h = yt(c) * ch * k;
     return new THREE.Vector3(x, upper ? y0 + 2 * h : y0 - 0.2 * h, zLE(s) - c * ch);
   };
   const cs = [...Array(NC + 1)].map((_, j) => (1 - Math.cos((Math.PI * j) / NC)) / 2);   // (cosine spacing: a round nose)
@@ -886,7 +909,7 @@ function buildWing() {
       rod(base, new THREE.Vector3(tx, lowerAt(tx, tz) + 0.05, tz), 0.2, 0.13, strut);
     }
     cyl(0.32, 0.36, 0.25, M.cyanLine, sx * 7.4, 0.125, 5.6, scene, 20);             // the struts' foot, ringed in cyan
-    for (const [x, z] of [[sx * 11, -4], [sx * 11, -18], [sx * 4, -11]]) cyl(0.14, 0.14, lowerAt(x, z) - 9, M.metalDark, x, (9 + lowerAt(x, z)) / 2, z, scene, 10);
+    for (const [x, z] of [[sx * 11, -4], [sx * 11, -18], [sx * 4, -11]]) cyl(0.14, 0.14, lowerAt(x, z) - TOP_Y, M.metalDark, x, (TOP_Y + lowerAt(x, z)) / 2, z, scene, 10);
   }
 
   // the tail fin: navy, a cyan rudder, the school's sign on it, a red light on top
@@ -1139,11 +1162,12 @@ function buildLobbyNew() {
   const board = canvasTex(1536, 560, (g, w, hh) => {
     g.fillStyle = '#0b0f17'; g.fillRect(0, 0, w, hh);
     g.fillStyle = '#ffc531'; g.font = '700 52px "Segoe UI", Arial, sans-serif'; g.textBaseline = 'middle';
-    g.fillText('DEPARTURES', 40, 52); g.fillStyle = '#9aa7b8'; g.font = '600 30px "Segoe UI", Arial, sans-serif'; g.fillText("TODAY'S CLASSES", 380, 56);
-    const cols = [40, 230, 860, 1060], head = ['TIME', 'CLASS', 'ROOM', 'REMARKS'];
+    // (the campus's flight information display, blueprint section 3: batches, webinars, live sessions, updates)
+    g.fillText('FLIGHT INFORMATION', 40, 52); g.fillStyle = '#9aa7b8'; g.font = '600 30px "Segoe UI", Arial, sans-serif'; g.fillText("WHAT'S ON AT THE CAMPUS", 600, 56);
+    const cols = [40, 330, 960, 1170], head = ['TYPE', 'WHAT', 'WHERE', 'STATUS'];
     g.fillStyle = '#6f7d90'; g.font = '600 26px "Segoe UI", Arial, sans-serif'; head.forEach((t, i) => g.fillText(t, cols[i], 112));
-    const rows = [['09:30', 'AIR NAVIGATION', 'D', 'BOARDING', '#47d16c'], ['11:00', 'METEOROLOGY', 'D', 'ON TIME', '#e8edf3'], ['12:30', 'AIR REGULATIONS', 'D', 'ON TIME', '#e8edf3'],
-      ['14:00', 'TECHNICAL GENERAL', 'D', 'ON TIME', '#e8edf3'], ['15:30', 'RTR(A) PRACTICE', 'S', 'GATE OPEN', '#ffc531'], ['17:00', 'MENTOR HOUR', 'B', 'ON TIME', '#e8edf3']];
+    const rows = [['BATCH', 'CPL GROUND CLASS', 'F1-01', 'ENQUIRE', '#47d16c'], ['BATCH', 'ATPL GROUND CLASS', 'F1-02', 'ENQUIRE', '#47d16c'], ['MENTOR', 'SELF-STUDY PLAN', 'F1-05', 'OPEN', '#e8edf3'],
+      ['CADET', 'SELECTION PREP', 'F2-01', 'SOON', '#ffc531'], ['UPDATE', 'DGCA NOTICES', 'G-07', 'SEE DESK', '#e8edf3'], ['NEW', 'VIRTUAL CAMPUS', 'G-3F', 'OPEN', '#47d16c']];
     rows.forEach((r, k) => {
       const y = 160 + k * 66;
       const cell = (txt, x, n, col) => {
@@ -1155,7 +1179,7 @@ function buildLobbyNew() {
           g.fillStyle = col; g.font = '700 36px Consolas, "Courier New", monospace'; g.textAlign = 'center'; g.fillText(ch, cx + 17, y + 2); g.textAlign = 'left';
         }
       };
-      cell(r[0], cols[0], 5, '#e8edf3'); cell(r[1], cols[1], 16, '#e8edf3'); cell(r[2], cols[2], 1, '#e8edf3'); cell(r[3], cols[3], 10, r[4]);
+      cell(r[0], cols[0], 7, '#e8edf3'); cell(r[1], cols[1], 16, '#e8edf3'); cell(r[2], cols[2], 5, '#e8edf3'); cell(r[3], cols[3], 9, r[4]);
     });
   });
   const boardMat = std2({ name: 'departures_board', map: board, emissive: 0xffffff, emissiveMap: board, emissiveIntensity: 0.9, roughness: 0.5 });
@@ -2104,7 +2128,7 @@ function wallAlongZ(x, za, zb, h, facing, holes, mat) {
 }
 /** a hinged room door: frame, a leaf with the room's name, a plaque; the leaf is pickable and opens like A and B.
  *  At (x, z) in the current parent's space, in a wall facing `facing` (the side you approach from). */
-function roomDoor(id, name, x, z, facing) {
+function roomDoor(id, name, x, z, facing, code = '1') {
   const g = new THREE.Group(); g.position.set(x, 0, z);
   g.rotation.y = { '+z': 0, '-z': Math.PI, '+x': Math.PI / 2, '-x': -Math.PI / 2 }[facing];
   scene.add(g);
@@ -2112,15 +2136,15 @@ function roomDoor(id, name, x, z, facing) {
   box(dw + 0.16, 0.08, 0.1, M.frameBlack, 0, dh + 0.04, 0.05, g);
   for (const s2 of [-1, 1]) box(0.08, dh + 0.08, 0.1, M.frameBlack, s2 * (dw / 2 + 0.04), (dh + 0.08) / 2, 0.05, g);
   const pivot = new THREE.Group(); pivot.position.set(dw / 2, 0, 0.05); pivot.userData.dynamic = true; g.add(pivot);
-  const leafMat = new THREE.MeshStandardMaterial({ map: T.door('1', name), roughness: 0.85, emissive: 0xffffff, emissiveIntensity: 0 });
+  const leafMat = new THREE.MeshStandardMaterial({ map: T.door(code, name), roughness: 0.85, emissive: 0xffffff, emissiveIntensity: 0 });
   leafMat.emissiveMap = leafMat.map;
   const leaf = box(dw - 0.01, dh - 0.01, 0.045, leafMat, -dw / 2, dh / 2, 0, pivot);
   leaf.material = [M.claddingDeep, M.claddingDeep, M.claddingDeep, M.claddingDeep, leafMat, M.claddingDeep];
   leaf.userData.room = id;
   for (const face of [1, -1]) box(0.16, 0.022, 0.022, M.metal, -dw + 0.33, 1.02, face * 0.065, pivot);
   box(1.1, 0.236, 0.02, M.frameBlack, 0, 2.62, 0.03, g);
-  panel(1.08, 1.08 * (220 / 1024), new THREE.MeshStandardMaterial({ map: T.plaque('1', name), roughness: 0.85 }), 0, 2.62, 0.041, '+z', g);
-  DOORS[id] = { pivot, leaf, leafMat, sign: 1, open: 0, hover: 0 };
+  panel(1.08, 1.08 * (220 / 1024), new THREE.MeshStandardMaterial({ map: T.plaque(code, name), roughness: 0.85 }), 0, 2.62, 0.041, '+z', g);
+  DOORS[id] ??= { pivot, leaf, leafMat, sign: 1, open: 0, hover: 0 };
   return g;
 }
 
@@ -2130,9 +2154,9 @@ function roomDoor(id, name, x, z, facing) {
 // either floor, 0..1) }; the car's own doors open with whichever landing it stands at
 // state: the car's height, each landing's doors (0 shut .. 1 open), each landing's call button lit (0..1), and the
 // ride's progress for the arrow's blink (main.js tweens it during a visit)
-const LIFT_RIG = { car: null, carLeaves: [], land: { G: [], F: [] }, state: { y: 0, openG: 0, openF: 0, callG: 0, callF: 0, blink: 0 }, setFloor: () => {}, calls: {} };
+const LIFT_RIG = { car: null, carLeaves: [], land: { G: [], F: [], 2: [], 3: [] }, state: { y: 0, openG: 0, openF: 0, open2: 0, open3: 0, callG: 0, callF: 0, call2: 0, call3: 0, blink: 0 }, setFloor: () => {}, calls: {} };
 function buildLift() {
-  const { x, z, w, d, door, dh } = LIFT, top = LIFT.ff + FF.h;
+  const { x, z, w, d, door, dh } = LIFT, top = STOREY * (FLOORS - 1) + FF.h;
   const xw = LOBBY.x1, xb = x + w / 2 + 0.1;
   const steel = new THREE.MeshStandardMaterial({ color: 0xd3d6db, roughness: 0.28, metalness: 0.8 });
   const steelDark = new THREE.MeshStandardMaterial({ color: 0x6e737a, roughness: 0.35, metalness: 0.85 });
@@ -2156,7 +2180,8 @@ function buildLift() {
   LIFT_RIG.setFloor('G', 0);
   const indMat = new THREE.MeshStandardMaterial({ map: indTex, emissive: 0xffffff, emissiveMap: indTex, emissiveIntensity: 0.9, roughness: 0.3 });
   // at each floor: a steel frame, the display, a call button, and two landing-door leaves that slide apart
-  for (const [y0, key] of [[0, 'G'], [LIFT.ff, 'F']]) {
+  for (const [k, key] of FLOOR_KEYS.entries()) {
+    const y0 = STOREY * k;
     box(0.12, 0.1, door + 0.24, steel, xw - 0.05, y0 + dh + 0.05, z);
     for (const s2 of [-1, 1]) box(0.12, dh + 0.1, 0.1, steel, xw - 0.05, y0 + (dh + 0.1) / 2, z + s2 * (door / 2 + 0.05));
     panel(0.42, 0.16, indMat, xw - 0.04, y0 + dh + 0.32, z, '-x', scene, { cast: false, receive: false });
@@ -2223,14 +2248,16 @@ function updateLift() {
   if (!LIFT_RIG.car) return;
   LIFT_RIG.car.position.y = st.y;
   const slide = (leaves, k) => { for (const l of leaves) l.position.z = l.userData.closedZ + l.userData.s * 0.53 * sm(clamp01(k)); };
-  const car = Math.max(st.openG, st.openF), lag = (k) => clamp01((k - 0.06) / 0.94);
-  slide(LIFT_RIG.carLeaves, car); slide(LIFT_RIG.land.G, lag(st.openG)); slide(LIFT_RIG.land.F, lag(st.openF));
-  if (LIFT_RIG.calls.G) LIFT_RIG.calls.G.emissiveIntensity = 1.8 * st.callG;
-  if (LIFT_RIG.calls.F) LIFT_RIG.calls.F.emissiveIntensity = 1.8 * st.callF;
-  const mid = st.y > 0.05 && st.y < LIFT.ff - 0.05;
+  const car = Math.max(...FLOOR_KEYS.map((k) => st['open' + k])), lag = (k) => clamp01((k - 0.06) / 0.94);
+  slide(LIFT_RIG.carLeaves, car);
+  for (const k of FLOOR_KEYS) {
+    slide(LIFT_RIG.land[k], lag(st['open' + k]));
+    if (LIFT_RIG.calls[k]) LIFT_RIG.calls[k].emissiveIntensity = 1.8 * st['call' + k];
+  }
+  const near = Math.round(st.y / STOREY), mid = Math.abs(st.y - near * STOREY) > 0.05;
   // the floor changes on the display as the car passes the half-way point; the arrow blinks while it moves
   const arrow = mid ? ((Math.floor(st.blink * 9) % 2 === 0) ? (LIFT_RIG.dir || 1) : 0) : 0;
-  LIFT_RIG.setFloor(st.y < LIFT.ff * 0.55 ? 'G' : '1', arrow);
+  LIFT_RIG.setFloor(['G', '1', '2', '3'][Math.max(0, Math.min(FLOORS - 1, near))], arrow);
   LIFT_RIG.dir = st.y > (LIFT_RIG.lastY ?? 0) + 1e-4 ? 1 : st.y < (LIFT_RIG.lastY ?? 0) - 1e-4 ? -1 : LIFT_RIG.dir; LIFT_RIG.lastY = st.y;
 }
 
@@ -2238,7 +2265,7 @@ function updateLift() {
 function buildFirstFloor() {
   const outer = scene, ff = new THREE.Group(); ff.position.y = LIFT.ff; ff.name = 'first-floor'; outer.add(ff);
   scene = ff;
-  try { firstFloorShell(); dgcaRoom(); studyRoom(); landingHall(); } finally { scene = outer; }
+  try { firstFloorShell(); dgcaRoom(); studyRoom(); landingHall(); if (FLOORS > 2) learningCentre(); } finally { scene = outer; }
 }
 function firstFloorShell() {
   const { h, x0, x1, front, back, mid, studyBack, hallBack, liftWall } = FF, R = RT;
@@ -2264,7 +2291,7 @@ function firstFloorShell() {
   // partitions: DGCA | hall and study (door at z -12.6); study | hall (door at x 3.5); hall back; the lift wall
   wallAlongZ(mid, front, back, h, '+x', [[-12.05, -13.15, 0, DOOR_H]], wall);
   wallAlongX(mid, x1, studyBack, h, '-z', [[2.95, 4.05, 0, DOOR_H]], wall);
-  wallAlongX(mid, liftWall, hallBack, h, '+z', [], wall);
+  wallAlongX(mid, liftWall, hallBack, h, '+z', FLOORS > 2 ? [[LC.door - DOOR_W / 2, LC.door + DOOR_W / 2, 0, DOOR_H]] : [], wall);
   wallAlongZ(liftWall, studyBack, hallBack, h, '-x', [[LIFT.z + LIFT.door / 2, LIFT.z - LIFT.door / 2, 0, LIFT.dh]], wall);
   // skirting along the rooms
   for (const [xa, xb, z] of [[x0, mid, back], [mid, x1, studyBack], [mid, liftWall, hallBack]]) box(xb - xa, 0.09, 0.015, M.skirting, (xa + xb) / 2, 0.045, z + (z === back ? 0.02 : -0.02));
@@ -2391,9 +2418,9 @@ function landingHall() {
   const dir = canvasTex(1400, 500, (g, w, h) => {
     g.fillStyle = '#0e1840'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#4cc3f2'; g.font = FONT(600, 30, "'JetBrains Mono', monospace"); g.letterSpacing = '8px'; g.fillText('FIRST FLOOR', 60, 80); g.letterSpacing = '0px';
-    g.fillStyle = '#f2f4f8'; g.font = FONT(600, 70);
-    g.fillText('←  DGCA Online Classes', 60, 220);
-    g.fillText('↑  Self-study & Mentorship', 60, 350);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(600, FLOORS > 2 ? 56 : 70);
+    if (FLOORS > 2) { g.fillText('←  DGCA Classrooms  F1-01 · F1-02', 60, 170); g.fillText('↑  Self-study & Mentorship  F1-05 · F1-06', 60, 260, w - 120); g.fillText('↙  Learning Centre  F1-03 – F1-12', 60, 350); }
+    else { g.fillText('←  DGCA Online Classes', 60, 220); g.fillText('↑  Self-study & Mentorship', 60, 350); }
     g.fillStyle = 'rgba(242,244,248,0.6)'; g.font = FONT(500, 40); g.fillText('Lift →  Ground floor: reception, founder’s office, team office, airside', 60, 450, w - 120);
     g.fillStyle = '#00a2e5'; g.fillRect(0, h - 10, w, 10);
   });
@@ -3045,7 +3072,7 @@ async function loadBakedLobby() {
   }
   let gl, lm;
   try {
-    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=4' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? (LOW_MEM ? 'tex/lobby_lightmap_new_1k.webp?v=4' : 'tex/lobby_lightmap_new.webp?v=4') : 'tex/lobby_lightmap.webp?v=6')]);
+    [gl, lm] = await Promise.all([gltfLoader.loadAsync(SCHOOL_NEW ? 'models/lobby_baked_new.glb?v=6' : 'models/lobby_baked.glb?v=5'), new THREE.TextureLoader().loadAsync(SCHOOL_NEW ? (LOW_MEM ? 'tex/lobby_lightmap_new_1k.webp?v=6' : 'tex/lobby_lightmap_new.webp?v=6') : 'tex/lobby_lightmap.webp?v=6')]);
   } catch (e) { console.warn('baked lobby: keeping the live interior', e); return false; }
   lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1; lm.flipY = false; lm.anisotropy = MAX_ANISO;
   const live = lobbyStaticMeshes(), byKey = new Map();
@@ -3343,6 +3370,826 @@ function buildWallArt() {
   art(forces, 1.0, 1.4, 1.2, 1.75, studyBack, '+z');
 }
 
+// ---------------------------------------------------------------- the second and third floors (the campus blueprint)
+/* Each a floor plate like the first floor's (FF), at STOREY * k: a corridor across the building (z UF.cn..UF.cs),
+   a lift lobby off it (x UF.lx0..8, out to z UF.lz1), and the rooms either side behind numbered doors (campus.js).
+   The rooms that are only doors (their page opens there) are closed doors on the corridor walls; the furnished ones
+   (the simulator hall on 2F, the ATC deck on 3F) are built behind glass walls with doors that open. Built after the
+   bake, in their own groups, lit live (they're in no bake yet). */
+const UF = { cn: -9.2, cs: -11.6, lx0: 5.6, lz1: -13.8 };
+const RIG_Z = -3.7, RIG_K = 0.74;   // (the simulators' centres, z, on 2F; their scale)
+const roomOf = (code) => CAMPUS_ROOMS.find((r) => r.code === code);
+/** where each room's door is, for main.js's walk to it: { code: { floor, x, z, side (+1: the door faces +z) } } */
+const DOOR_SPOTS = {};
+/** the ground floor's welcome centre, as the blueprint has it: three display stands before the brand wall (G-03 About
+ *  Us, G-04 Why AviationSpot360?, G-05 Testimonials), the lounge and the reception desk signed as G-06 and G-07. After
+ *  the bake, in a group of their own (lit live). */
+function buildWelcomeCentre() {
+  if (FLOORS < 3) return;
+  const outer = scene, g = new THREE.Group(); g.name = 'welcome-centre'; g.userData.dynamic = true; outer.add(g);
+  scene = g;
+  try {
+    const glow = (tex, k = 0.85) => new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: k, roughness: 0.35 });
+    const shell = new THREE.MeshStandardMaterial({ color: 0x18234f, roughness: 0.35, metalness: 0.3 });
+    for (const [code, z] of [['G-03', -5.7], ['G-04', -7.1], ['G-05', -8.5]]) {
+      const r = partByCode(code), t = new THREE.Group(); t.position.set(-7.25, 0, z); t.rotation.y = Math.PI / 2 - 0.35; scene.add(t);
+      rbox(0.78, 1.95, 0.14, 0.04, shell, 0, 0.975 + 0.03, 0, t);
+      box(0.6, 0.06, 0.4, M.metalDark, 0, 0.03, 0, t);
+      const tex = canvasTex(480, 1100, (c, w, h) => {
+        const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0e1840'); gr.addColorStop(1, '#13306a'); c.fillStyle = gr; c.fillRect(0, 0, w, h);
+        c.fillStyle = '#4cc3f2'; c.font = FONT(600, 44, "'JetBrains Mono', monospace"); c.fillText(code, 40, 110);
+        const words = r.name.split(' ');
+        let fs = 70; c.font = FONT(500, fs, DISPLAY);
+        while (fs > 40 && Math.max(...words.map((wd) => c.measureText(wd).width)) > w - 80) { fs -= 4; c.font = FONT(500, fs, DISPLAY); }
+        c.fillStyle = '#f2f4f8'; let line = '', y = 230;
+        for (const wd of words) { if (c.measureText(line + wd).width > w - 80 && line) { c.fillText(line.trim(), 40, y); y += fs * 1.2; line = ''; } line += wd + ' '; }
+        c.fillText(line.trim(), 40, y);
+        c.fillStyle = '#00a2e5'; c.fillRect(40, y + 40, 70, 6);
+        c.fillStyle = 'rgba(242,244,248,0.75)'; c.font = FONT(500, 34);
+        let l2 = '', y2 = y + 120;
+        for (const wd of r.info.split(' ')) { if (c.measureText(l2 + wd).width > w - 80 && l2) { c.fillText(l2.trim(), 40, y2); y2 += 46; l2 = ''; } l2 += wd + ' '; }
+        c.fillText(l2.trim(), 40, y2);
+      });
+      panel(0.68, 1.56, glow(tex), 0, 1.15, 0.072, '+z', t, { cast: false, receive: false });
+      if (code === 'G-04') DOOR_SPOTS[roomOf('G-03').id] = { floor: 0, x: -7.25, z, side: 0, stand: true };
+    }
+    // the lounge's sign, hung over it; the desk's, on its front
+    const sign = (code, name) => canvasTex(1024, 200, (c, w, h) => {
+      c.fillStyle = '#0e1840'; c.fillRect(0, 0, w, h); c.fillStyle = '#4cc3f2'; c.fillRect(0, 0, 14, h);
+      c.fillStyle = '#4cc3f2'; c.font = FONT(600, 46, "'JetBrains Mono', monospace"); c.textBaseline = 'middle'; c.fillText(code, 50, h / 2);
+      c.fillStyle = '#f2f4f8'; c.font = FONT(600, 64); c.fillText(name, 250, h / 2 + 2, w - 290);
+    });
+    const ls = glow(sign('G-06', 'Community Lounge'), 0.4);
+    box(2.2, 0.44, 0.05, M.frameBlack, 5.6, 2.85, -5.4, scene, { cast: false }).rotation.y = 0;
+    panel(2.14, 0.41, ls, 5.6, 2.85, -5.37, '+z', scene, { cast: false, receive: false });
+    panel(2.14, 0.41, ls, 5.6, 2.85, -5.43, '-z', scene, { cast: false, receive: false });
+    for (const dx of [-0.9, 0.9]) box(0.012, LOBBY.h - 3.07, 0.012, M.metalDark, 5.6 + dx, (LOBBY.h + 3.07) / 2, -5.4, scene, { cast: false });
+    DOOR_SPOTS.G06 = { floor: 0, x: 5.6, z: -7.6, side: 0, stand: true };
+    // the reception counter is the Help & Support Centre: a plate on its front, over the cyan line
+    const hs = glow(sign('G-07', 'Help & Support'), 0.3);
+    box(1.5, 0.3, 0.02, M.frameBlack, 0, 0.75, -7.3 + 0.285, scene, { cast: false });
+    panel(1.46, 0.285, hs, 0, 0.75, -7.3 + 0.297, '+z', scene, { cast: false, receive: false });
+    DOOR_SPOTS.G07 = { floor: 0, x: 0, z: -7.3, side: 0, stand: true };
+
+    // G-03 About: a round rug before the stands, and a glass case with a model airliner and the academy's trophies
+    const rugTex = canvasTex(1024, 1024, (c, w) => {
+      c.clearRect(0, 0, w, w); c.translate(w / 2, w / 2);
+      c.fillStyle = '#15204a'; c.beginPath(); c.arc(0, 0, w / 2 - 4, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#00a2e5'; c.lineWidth = 10; c.beginPath(); c.arc(0, 0, w / 2 - 40, 0, Math.PI * 2); c.stroke();
+      c.strokeStyle = 'rgba(76,195,242,0.35)'; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, w / 2 - 70, 0, Math.PI * 2); c.stroke();
+      c.fillStyle = 'rgba(242,244,248,0.85)'; c.font = FONT(600, 46, "'JetBrains Mono', monospace"); c.textAlign = 'center';
+      c.letterSpacing = '14px'; c.fillText('OUR STORY', 0, 20); c.letterSpacing = '0px';
+      c.fillStyle = '#4cc3f2'; c.fillRect(-60, 50, 120, 6);
+    });
+    const rug = panel(3.2, 3.2, new THREE.MeshStandardMaterial({ map: rugTex, roughness: 1, transparent: true, alphaTest: 0.5 }), -5.9, 0.009, -7.1, 'up', scene, { cast: false });
+    rug.rotation.z = Math.PI / 2;
+    {
+      const v = new THREE.Group(); v.position.set(-6.4, 0, -10.6); v.rotation.y = Math.PI / 2 - 0.5; scene.add(v);
+      rbox(1.1, 0.9, 0.6, 0.02, M.deskWhite, 0, 0.45, 0, v);
+      box(1.12, 0.03, 0.62, M.paintNavy, 0, 0.915, 0, v);
+      const glass = new THREE.MeshStandardMaterial({ color: 0xdfefff, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.16, depthWrite: false });
+      box(1.08, 0.72, 0.58, glass, 0, 1.29, 0, v, { cast: false, receive: false });
+      for (const [sx, sz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) box(0.02, 0.72, 0.02, M.metalDark, sx * 0.54, 1.29, sz * 0.29, v);
+      box(1.1, 0.02, 0.6, M.metalDark, 0, 1.66, 0, v);
+      cyl(0.006, 0.006, 0.2, M.metal, -0.15, 1.03, 0, v, 8);
+      const pl = airliner(); pl.scale.setScalar(0.62); pl.position.set(-0.15, 1.16, 0); pl.rotation.set(0, 0.4, 0.06); v.add(pl);
+      // two trophies and a plaque
+      const gold = new THREE.MeshStandardMaterial({ color: 0xd4a640, roughness: 0.3, metalness: 0.9 });
+      for (const [tx, k] of [[0.3, 1], [0.43, 0.8]]) {
+        cyl(0.045 * k, 0.06 * k, 0.05, M.woodDark, tx, 0.955, 0.12, v, 16);
+        cyl(0.012, 0.012, 0.12 * k, gold, tx, 1.04 * 1, 0.12, v, 8);
+        cyl(0.07 * k, 0.03 * k, 0.11 * k, gold, tx, 1.1 + 0.06 * k, 0.12, v, 20);
+      }
+      const plq = canvasTex(400, 120, (c, w, h) => { c.fillStyle = '#0e1840'; c.fillRect(0, 0, w, h); c.fillStyle = '#4cc3f2'; c.font = FONT(600, 26, "'JetBrains Mono', monospace"); c.fillText('G-03 · ABOUT US', 24, 48); c.fillStyle = '#f2f4f8'; c.font = FONT(500, 30); c.fillText('Cadets into airline cockpits', 24, 92, w - 48); });
+      panel(0.5, 0.15, glow(plq, 0.4), 0, 0.62, 0.305, '+z', v, { cast: false, receive: false });
+    }
+
+    // G-06 Community Lounge: a stand to join the academy's WhatsApp groups, turned toward the way in
+    kiosk(4.6, -4.4, -1.22, kioskDraw('G-06 · COMMUNITY', 'Join our WhatsApp groups', ['CPL & ATPL ground school', 'Cadet & airline prep', 'Training abroad', 'DGCA notices & updates'], '#25d366'));
+
+    // G-07 Help & Support: a self-help kiosk beside the counter
+    kiosk(2.45, -6.55, -0.35, kioskDraw('G-07 · HELP & SUPPORT', 'How can we help?', ['Courses and fees', 'Enrolment and payments', 'Technical support', 'Talk to our team']));
+  } finally { scene = outer; }
+  // (the first floor's Learning Centre door and corridor are built with that floor, baked: learningCentre)
+}
+function buildUpperFloors() {
+  if (FLOORS < 3) return;
+  for (let k = 2; k < FLOORS; k++) {
+    const outer = scene, g = new THREE.Group(); g.position.y = STOREY * k; g.name = `floor-${k}`; g.userData.dynamic = true; outer.add(g);
+    scene = g;
+    try { (k === 2 ? secondFloor : thirdFloor)(k); } finally { scene = outer; }
+    // (every wall, floor and ceiling shadows what's behind it, both faces: the sun stays out of the corridors)
+    g.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = [].concat(o.material);
+      if (mats.some((m) => m === M.glass || m.transparent)) { o.castShadow = false; return; }
+      o.castShadow = true; o.receiveShadow = true;
+      for (const m of mats) if (m.side === THREE.FrontSide && !m.userData.campusShadow) { m.shadowSide = THREE.DoubleSide; m.userData.campusShadow = true; }
+    });
+  }
+}
+/** the corridor, the lift lobby and the outside walls; holesN/holesS: openings in the corridor's walls [xa, xb, y0, y1] */
+function upperShell(k, { holesN = [], holesS = [], accent = 0x18234f }) {
+  const { h, x0, x1, front, back } = FF, { cn, cs, lx0, lz1 } = UF, xw = LOBBY.x1;
+  const wall = new THREE.MeshStandardMaterial({ color: 0xebe8e2, roughness: 0.92, side: THREE.DoubleSide });
+  const tiles = M.floor.clone(); tiles.map = repeatOf(M.floor.map, (x1 - x0) / 2.4, (cn - cs) / 2.4);
+  const rect = (xa, xb, za, zb, mat, y, face, parent) => panel(xb - xa, za - zb, mat, (xa + xb) / 2, y, (za + zb) / 2, face, parent);
+  rect(x0, x1, cn, cs, tiles, 0.005, 'up'); rect(x0, x1, cn, cs, M.ceiling, h, 'down');
+  rect(lx0, xw, cs, lz1, tiles, 0.005, 'up'); rect(lx0, xw, cs, lz1, M.ceiling, h, 'down');
+  // the corridor's walls, its ends, the lift lobby's
+  wallAlongX(x0, x1, cn, h, '-z', holesN, wall);
+  wallAlongX(x0, lx0, cs, h, '+z', holesS, wall);
+  wallAlongX(xw, x1, cs, h, '+z', [], wall);
+  wallAlongZ(x0, cn, cs, h, '+x', [], wall);
+  wallAlongZ(x1, cn, cs, h, '-x', [], wall);
+  wallAlongZ(lx0, cs, lz1, h, '+x', [], wall);
+  wallAlongX(lx0, xw, lz1, h, '+z', [], wall);
+  wallAlongZ(xw, cs, lz1, h, '-x', [[LIFT.z + LIFT.door / 2, LIFT.z - LIFT.door / 2, 0, LIFT.dh]], wall);
+  for (const [xa, xb, z, s] of [[x0, x1, cn, -1], [x0, lx0, cs, 1], [xw, x1, cs, 1], [lx0, xw, lz1, 1]]) box(xb - xa, 0.09, 0.015, M.skirting, (xa + xb) / 2, 0.045, z + s * 0.02);
+  // the runner down the corridor (navy, the floor's accent along its edges) and the lights over it
+  const runner = canvasTex(1024, 160, (c, w, hh) => {
+    c.fillStyle = '#' + accent.toString(16).padStart(6, '0'); c.fillRect(0, 0, w, hh);
+    c.strokeStyle = '#2b9fd0'; c.lineWidth = 5; c.strokeRect(14, 14, w - 28, hh - 28);
+  });
+  box(x1 - x0 - 1.2, 0.012, 1.3, new THREE.MeshStandardMaterial({ map: runner, roughness: 1 }), (x0 + x1) / 2, 0.011, (cn + cs) / 2, scene, { cast: false });
+  for (let x = x0 + 1.6; x < x1 - 1; x += 3.2) {
+    box(0.62, 0.02, 0.62, M.mullion, x, h - 0.008, (cn + cs) / 2, scene, { cast: false, receive: false });
+    box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02, (cn + cs) / 2, scene, { cast: false, receive: false });
+  }
+  box(0.58, 0.01, 0.58, M.lightPanel, (lx0 + xw) / 2, h - 0.02, (cs + lz1) / 2, scene, { cast: false, receive: false });
+  // the facade from inside: open where the ribbon windows are, boards under them, mullions (seen from the rooms)
+  const win = [[-13.4, -4.4, 0.6, 3.8], [4.4, 13.4, 0.6, 3.8]];
+  wallAlongX(x0, x1, front, h, '-z', win, wall);
+  for (const [a, b2] of win) {
+    box(b2 - a, 0.04, 0.3, M.deskWhite, (a + b2) / 2, 0.6, front - 0.15);
+    for (let i = 0; i <= 6; i++) box(0.06, 3.2, 0.08, M.mullion, a + (b2 - a) * i / 6, 2.2, front + 0.02);
+  }
+  // the lift lobby: the floor's name by the lift, a plant
+  const label = canvasTex(1024, 300, (g, w, hh) => {
+    g.fillStyle = '#0e1840'; g.fillRect(0, 0, w, hh);
+    g.fillStyle = '#4cc3f2'; g.font = FONT(600, 34, "'JetBrains Mono', monospace"); g.fillText(FLOORS_INFO[k].label.toUpperCase(), 50, 80);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(600, 60); g.fillText(FLOORS_INFO[k].division, 50, 180, w - 100);
+    g.fillStyle = '#00a2e5'; g.fillRect(0, hh - 10, w, 10);
+  });
+  panel(2.0, 2.0 * 300 / 1024, new THREE.MeshStandardMaterial({ map: label, emissive: 0xffffff, emissiveMap: label, emissiveIntensity: 0.3, roughness: 0.8 }), (lx0 + xw) / 2, 2.0, lz1 + 0.03, '+z');
+  plant(lx0 + 0.45, lz1 + 0.45, { height: 1.4, spread: 0.45, leaves: 70, light: true });
+  return wall;
+}
+/** a room's door on a corridor wall: hinged in an opening (open: true, for the furnished rooms) or shut against the wall */
+function corridorDoor(code, x, side) {
+  const r = roomOf(code), z = side > 0 ? UF.cs : UF.cn;
+  roomDoor(r.id, r.name, x, z + side * 0.005, side > 0 ? '+z' : '-z', r.code);
+  DOOR_SPOTS[r.id] ??= { floor: Math.round(scene.position.y / STOREY), x, z, side };
+}
+/** a sign hung over the corridor, both faces: a division and the way to it */
+function hangingSign(x, text, accent = '#4cc3f2') {
+  const tex = canvasTex(1024, 180, (g, w, h) => {
+    g.fillStyle = '#0e1840'; g.fillRect(0, 0, w, h);
+    g.fillStyle = accent; g.fillRect(0, 0, 14, h);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(600, 64); g.textBaseline = 'middle'; g.fillText(text, 50, h / 2 + 2, w - 80);
+  });
+  const mat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.35, roughness: 0.7 });
+  const z = (UF.cn + UF.cs) / 2, y = FF.h - 0.55;
+  box(2.3, 0.42, 0.05, M.frameBlack, x, y, z, scene, { cast: false });
+  panel(2.24, 0.39, mat, x, y, z + 0.03, '+z', scene, { cast: false, receive: false });
+  panel(2.24, 0.39, mat, x, y, z - 0.03, '-z', scene, { cast: false, receive: false });
+  for (const dx of [-0.9, 0.9]) box(0.012, FF.h - y - 0.2, 0.012, M.metalDark, x + dx, (FF.h + y + 0.2) / 2, z, scene, { cast: false });
+}
+/** a board on a corridor's end wall (x = wallX, facing into the corridor): drawn on a canvas */
+function endBoard(wallX, dir, draw, w = 2.2, hgt = 1.4) {
+  const tex = canvasTex(1400, Math.round(1400 * hgt / w), draw);
+  const mat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.32, roughness: 0.75 });
+  const z = (UF.cn + UF.cs) / 2;
+  box(0.04, hgt + 0.08, w + 0.08, M.frameBlack, wallX + dir * 0.02, 1.7, z);
+  panel(w, hgt, mat, wallX + dir * 0.045, 1.7, z, dir > 0 ? '+x' : '-x');
+}
+function directoryDraw(k) {
+  return (g, w, h) => {
+    g.fillStyle = '#0e1840'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#4cc3f2'; g.font = FONT(600, 30, "'JetBrains Mono', monospace"); g.fillText(FLOORS_INFO[k].label.toUpperCase(), 60, 74);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(600, 52); g.fillText(FLOORS_INFO[k].division, 60, 140, w - 120);
+    const rooms = CAMPUS_ROOMS.filter((r) => r.floor === FLOORS_INFO[k].key);
+    const col = Math.ceil(rooms.length / 2);
+    rooms.forEach((r, i) => {
+      const x = 60 + (i >= col ? w / 2 : 0), y = 220 + (i % col) * Math.min(78, (h - 260) / col);
+      g.fillStyle = '#4cc3f2'; g.font = FONT(600, 28, "'JetBrains Mono', monospace"); g.fillText(r.code, x, y);
+      g.fillStyle = 'rgba(242,244,248,0.9)'; g.font = FONT(500, 32); g.fillText(r.name, x + 120, y, w / 2 - 200);
+    });
+    g.fillStyle = '#00a2e5'; g.fillRect(0, h - 10, w, 10);
+  };
+}
+
+/* 2F: Airline Career & Professional Development. North of the corridor, the simulator hall (A320 and B737, F2-07,
+   F2-08) behind a glass wall; then the aircraft and type-rating rooms. South, the cadet programme's rooms, the
+   airline preparation rooms. */
+function secondFloor(k) {
+  const { h, x0, front } = FF, { cn } = UF, hx1 = -0.2;
+  const glass = [-11.6, -2.2], dA = -1.4, dB = -12.4;
+  const wall = upperShell(k, {
+    holesN: [[glass[0], glass[1], 0.9, 3.0], dh(dA), dh(dB), dh(3.0), dh(8.6)],
+    holesS: [dh(-11.2), dh(-7.0), dh(-2.6)],
+  });
+  // the hall's glass wall onto the corridor
+  panel(glass[1] - glass[0], 2.1, M.glass, (glass[0] + glass[1]) / 2, 1.95, cn, '-z', scene, { cast: false, receive: false });
+  for (let x = glass[0]; x <= glass[1] + 0.01; x += (glass[1] - glass[0]) / 6) box(0.05, 2.1, 0.06, M.mullion, x, 1.95, cn);
+  for (const y of [0.9, 3.0]) box(glass[1] - glass[0], 0.05, 0.08, M.mullion, (glass[0] + glass[1]) / 2, y, cn);
+  corridorDoor('F2-07', dA, -1); corridorDoor('F2-08', dB, -1);
+  // north, past the hall: type rating, the question banks; south: cadet selection, the aptitude lab, interviews
+  corridorDoor('F2-09', 3.0, -1); corridorDoor('F2-06', 8.6, -1);
+  corridorDoor('F2-01', -11.2, 1); corridorDoor('F2-03', -7.0, 1); corridorDoor('F2-04', -2.6, 1);
+  hangingSign(-7.0, 'Cadet & Airline Preparation');
+  hangingSign(5.8, 'Type Rating  ·  Question Banks');
+  furnishSecond(wall);
+  endBoard(x0, 1, directoryDraw(k));
+  // the simulator hall: a dark resin floor, a dark ceiling with the rigs' lights, its own end wall
+  const resin = new THREE.MeshStandardMaterial({ color: 0x2c3038, roughness: 0.55, metalness: 0.1 });
+  const hallCeil = new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.9 });
+  const wallDark = new THREE.MeshStandardMaterial({ color: 0x3a3f48, roughness: 0.85, side: THREE.DoubleSide });
+  panel(hx1 - x0, front - cn, resin, (x0 + hx1) / 2, 0.006, (front + cn) / 2, 'up');
+  panel(hx1 - x0, front - cn, hallCeil, (x0 + hx1) / 2, h, (front + cn) / 2, 'down');
+  wallAlongZ(hx1, front, cn, h, '-x', [], wallDark);
+  wallAlongZ(x0 + 0.01, front, cn, h, '+x', [], wallDark);
+  // yellow-and-black safety lines round each rig's footprint
+  const hazard = canvasTex(256, 32, (g, w, hh) => { g.fillStyle = '#f2c230'; g.fillRect(0, 0, w, hh); g.fillStyle = '#16181c'; for (let x = -32; x < w; x += 32) { g.beginPath(); g.moveTo(x, hh); g.lineTo(x + 16, 0); g.lineTo(x + 32, 0); g.lineTo(x + 16, hh); g.fill(); } });
+  hazard.wrapS = THREE.RepeatWrapping;
+  // (each rig faces east, its stair coming down toward the corridor, where you come in)
+  for (const [cx, label, stripe] of [[-4.6, 'A320', '#00a2e5'], [-10.0, 'B737', '#f2a33a']]) {
+    const cz = RIG_Z;
+    for (const [w2, d2, ox, oz, rot] of [[3.9, 0.12, 0, 2.0, 0], [3.9, 0.12, 0, -2.0, 0], [4.0, 0.12, 1.95, 0, Math.PI / 2], [4.0, 0.12, -1.95, 0, Math.PI / 2]]) {
+      const m = new THREE.MeshStandardMaterial({ map: repeatOf(hazard, w2 / 0.6, 1), roughness: 0.8 });
+      const p = panel(w2, d2, m, cx + ox, 0.009, cz + oz, 'up'); p.rotation.z = rot;
+    }
+    const rig = simRig(cx, cz, label, stripe); rig.rotation.y = Math.PI;
+    rig.scale.setScalar(RIG_K);   // (a real one stands 9 m tall: here it's sized to the storey, the cab clear of the ceiling)
+  }
+  // the hall's screen: what the simulators are for, said carefully (blueprint: service disclosure)
+  const scr = canvasTex(1600, 900, (g, w, hh) => {
+    const gr = g.createLinearGradient(0, 0, w, hh); gr.addColorStop(0, '#0b163a'); gr.addColorStop(1, '#12306b'); g.fillStyle = gr; g.fillRect(0, 0, w, hh);
+    g.fillStyle = '#4cc3f2'; g.font = FONT(600, 40, "'JetBrains Mono', monospace"); g.fillText('F2-07 · F2-08  SIMULATOR HALL', 90, 140);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(500, 110, DISPLAY); g.fillText('Airbus A320', 90, 330); g.fillText('Boeing B737', 90, 470);
+    g.fillStyle = 'rgba(242,244,248,0.78)'; g.font = FONT(500, 40);
+    ['Simulator familiarisation and training details, as applicable.', 'For each service we state the provider, the location,', 'its approval status and exactly what is included.'].forEach((t, i) => g.fillText(t, 90, 620 + i * 60));
+    g.fillStyle = '#00a2e5'; g.fillRect(0, hh - 14, w, 14);
+  });
+  rbox(0.07, 1.7, 3.0, 0.02, M.frameBlack, x0 + 0.05, 2.05, -4.6);
+  panel(2.9, 1.63, new THREE.MeshStandardMaterial({ map: scr, emissive: 0xffffff, emissiveMap: scr, emissiveIntensity: 0.85, roughness: 0.3 }), x0 + 0.095, 2.05, -4.6, '+x');
+  // an instructor's console by each rig, a few downlights on the rigs
+  for (const cx of [-4.6, -10.0]) {
+    const ix = cx + 2.0, iz = -7.7;
+    box(1.5, 0.05, 0.7, M.deskWhite, ix, 0.75, iz);
+    for (const sx of [-0.7, 0.7]) box(0.05, 0.73, 0.66, M.metalDark, ix + sx, 0.365, iz);
+    const mon = new THREE.Group(); mon.position.set(ix, 0.775, iz - 0.1); scene.add(mon);
+    for (const ox of [-0.32, 0.32]) { box(0.55, 0.33, 0.03, M.metalDark, ox, 0.36, 0, mon); box(0.52, 0.3, 0.004, M.screen, ox, 0.36, 0.017, mon, { cast: false }); }
+    box(0.04, 0.25, 0.04, M.metalDark, 0, 0.12, 0, mon);
+    const c = officeChair(); c.position.set(ix, 0, iz + 0.75); c.rotation.y = Math.PI;
+    for (const dz of [-2.2, -5.4]) box(0.5, 0.01, 0.5, M.lightPanel, cx, h - 0.02, dz, scene, { cast: false, receive: false });
+  }
+}
+/** a full-flight simulator: the cab (white, its visual system's dark dome at the front) on six jacks over a plinth,
+ *  a bridge from a stair to the cab's door at the back, its type on the side in the brand's colours */
+function simRig(cx, cz, label, stripe) {
+  const g = new THREE.Group(); g.position.set(cx, 0, cz); scene.add(g);
+  const white = new THREE.MeshStandardMaterial({ color: 0xeef0f2, roughness: 0.42, metalness: 0.15 });
+  const grey = new THREE.MeshStandardMaterial({ color: 0x8d939b, roughness: 0.5, metalness: 0.5 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.15, metalness: 1 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x23272e, roughness: 0.6, metalness: 0.2 });
+  box(4.4, 0.24, 4.4, grey, 0, 0.12, 0, g);
+  const yCab = 2.05;
+  // the jacks: three pairs, from the plinth's corners up to the cab's underside
+  // (a Stewart platform: the jacks leave the plinth in pairs and splay apart to the cab, each meeting the next pair's)
+  const lows = [0, 1, 2].flatMap((i) => [-1, 1].map((s) => i * 2.0944 + s * 0.22)), highs = [0, 1, 2].flatMap((i) => [-1, 1].map((s) => i * 2.0944 + s * 0.8));
+  for (let i = 0; i < 6; i++) {
+    const a = new THREE.Vector3(Math.cos(lows[i]) * 1.8, 0.24, Math.sin(lows[i]) * 1.8);
+    const b = new THREE.Vector3(Math.cos(highs[i]) * 1.2, yCab - 0.3, Math.sin(highs[i]) * 1.2);
+    const mid = a.clone().lerp(b, 0.55), len1 = a.distanceTo(mid), len2 = mid.distanceTo(b);
+    for (const [p, q, r, mat] of [[a, mid, 0.13, dark], [mid, b, 0.07, chrome]]) {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, p.distanceTo(q), 14).rotateX(Math.PI / 2), mat);
+      m.position.copy(p).add(q).multiplyScalar(0.5); m.lookAt(q); m.castShadow = true; g.add(m);
+    }
+  }
+  box(2.6, 0.2, 2.6, grey, 0, yCab - 0.2, 0, g);
+  // the cab, its door at the back (+z), the dome over the front (-x)
+  rbox(3.0, 2.5, 3.4, 0.25, white, 0.3, yCab + 1.25, 0, g);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1.75, 40, 20, Math.PI / 2, Math.PI, 0, Math.PI / 2), dark);
+  dome.scale.set(1.0, 0.8, 1.05); dome.position.set(-1.1, yCab + 0.95, 0); dome.castShadow = true; g.add(dome);
+  box(0.2, 0.9, 3.65, white, -1.15, yCab + 0.5, 0, g);
+  box(0.8, 1.9, 0.05, grey, 0.9, yCab + 1.0, 1.72, g);                              // the door
+  // the type on both sides, with a band of the stripe colour
+  const decal = canvasTex(1024, 256, (c, w, hh) => {
+    c.clearRect(0, 0, w, hh);
+    c.fillStyle = stripe; c.fillRect(0, hh * 0.72, w, hh * 0.08);
+    c.fillStyle = '#111c44'; c.font = FONT(700, 150); c.textBaseline = 'alphabetic'; c.fillText(label, 30, hh * 0.62);
+    c.font = FONT(600, 34, "'JetBrains Mono', monospace"); c.fillText('AVIATIONSPOT360 · FULL FLIGHT SIMULATOR', 30, hh * 0.95, w - 60);
+  });
+  const dm = new THREE.MeshStandardMaterial({ map: decal, transparent: true, roughness: 0.5 });
+  for (const s of [1, -1]) panel(2.6, 0.65, dm, 0.3, yCab + 1.55, s * 1.705, s > 0 ? '+z' : '-z', g, { cast: false, receive: false });
+  // the stair and the bridge to the door
+  const steel = new THREE.MeshStandardMaterial({ color: 0x5b626b, roughness: 0.45, metalness: 0.7 });
+  box(1.0, 0.08, 1.6, steel, 0.9, yCab + 0.0, 2.55, g);                              // the bridge, at the cab's floor
+  for (let i = 0; i < 9; i++) box(1.0, 0.05, 0.28, steel, 0.9, 0.24 + (i + 1) * (yCab - 0.24) / 10, 3.35 + i * 0.26, g);
+  for (const sx of [0.42, 1.38]) {
+    box(0.04, 0.04, 1.6, chrome, sx, yCab + 1.0, 2.55, g);
+    // (the handrail along the stair's pitch: from the top step, z 3.35 at the cab's floor, down to the last, z 5.4)
+    const run = 2.08, rise = yCab - 0.24;
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, Math.hypot(run, rise), 8), chrome);
+    rail.position.set(sx, 0.24 + rise / 2 + 0.9, 3.35 + run / 2); rail.rotation.x = -Math.atan2(run, rise); g.add(rail);
+    for (const [z, y] of [[3.35, yCab], [3.35 + run, 0.24]]) box(0.04, 0.9, 0.04, chrome, sx, y + 0.45, z, g);
+    for (const z of [1.8, 3.3]) box(0.04, 1.0, 0.04, chrome, sx, yCab + 0.5, z, g);
+  }
+  return g;
+}
+
+/* 3F: Global Aviation & Airside Experience. North of the corridor, the flight-training rooms (F3-01..06), the flight
+   experience zone and the hangar's aircraft explorer; on the corridor's end wall the Global Flight Training Centre's
+   map; south, the ATC deck behind glass, looking out over the airfield through the back of the building. */
+function thirdFloor(k) {
+  const { h, x0, back } = FF, { cs, lx0 } = UF, dT = -3.0;
+  const gl = [[-13.0, -3.8], [-2.2, 4.8]];
+  const wall = upperShell(k, { accent: 0x14324a, holesS: [...gl.map(([a, b]) => [a, b, 0.9, 3.0]), dh(dT)], holesN: [dh(-11.2), dh(-6.6), dh(-2.0), dh(5.0)] });
+  for (const [a, b] of gl) {
+    panel(b - a, 2.1, M.glass, (a + b) / 2, 1.95, cs, '+z', scene, { cast: false, receive: false });
+    for (let x = a; x <= b + 0.01; x += (b - a) / Math.round((b - a) / 1.5)) box(0.05, 2.1, 0.06, M.mullion, x, 1.95, cs);
+    for (const y of [0.9, 3.0]) box(b - a, 0.05, 0.08, M.mullion, (a + b) / 2, y, cs);
+  }
+  corridorDoor('ATC', dT, 1);
+  corridorDoor('F3-01', -11.2, -1); corridorDoor('F3-04', -6.6, -1); corridorDoor('F3-06', -2.0, -1);
+  corridorDoor('HGR', 5.0, -1);
+  hangingSign(-6.6, 'Global Flight Training Centre');
+  hangingSign(9.4, 'Airside Experience Zone');
+  furnishThird(wall);
+  endBoard(x0, 1, worldBoard, 2.6, 1.5);
+  endBoard(FF.x1, -1, directoryDraw(k));
+  // the ATC deck: its floor and ceiling, the glass across the back, the consoles along it
+  const deck = new THREE.MeshStandardMaterial({ color: 0x3b4250, roughness: 0.7 });
+  const deckCeil = new THREE.MeshStandardMaterial({ color: 0x20252d, roughness: 0.9 });
+  panel(lx0 - x0, cs - back, deck, (x0 + lx0) / 2, 0.006, (cs + back) / 2, 'up');
+  panel(lx0 - x0, cs - back, deckCeil, (x0 + lx0) / 2, h, (cs + back) / 2, 'down');
+  const wallDark = new THREE.MeshStandardMaterial({ color: 0x2d333d, roughness: 0.85, side: THREE.DoubleSide });
+  wallAlongX(x0, lx0, back, h, '+z', [[-13.4, 5.4, 0.6, 3.8]], wallDark);
+  wallAlongZ(lx0 - 0.01, UF.cs, back, h, '-x', [], wallDark);
+  wallAlongZ(x0 + 0.01, UF.cs, back, h, '+x', [], wallDark);
+  box(18.8, 0.05, 0.3, M.frameBlack, -4.0, 0.6, back + 0.15);
+  // consoles: one long run along the glass, sloped tops with radar and strip displays, chairs facing out
+  const radar = canvasTex(512, 512, radarDraw), strips = canvasTex(512, 320, stripsDraw);
+  const rMat = new THREE.MeshStandardMaterial({ map: radar, emissive: 0xffffff, emissiveMap: radar, emissiveIntensity: 0.9, roughness: 0.3 });
+  const sMat = new THREE.MeshStandardMaterial({ map: strips, emissive: 0xffffff, emissiveMap: strips, emissiveIntensity: 0.8, roughness: 0.3 });
+  const cz = back + 1.25;
+  box(17.2, 0.9, 0.8, M.frameBlack, -4.2, 0.45, cz);
+  const top = box(17.2, 0.05, 0.9, new THREE.MeshStandardMaterial({ color: 0x31363f, roughness: 0.4 }), -4.2, 0.92, cz + 0.05); top.rotation.x = -0.12;
+  for (let i = 0; i < 6; i++) {
+    const x = -11.6 + i * 2.95;
+    for (const [ox, mat] of [[-0.35, rMat], [0.35, sMat]]) {
+      const m = box(0.6, 0.42, 0.03, M.metalDark, x + ox, 1.2, cz - 0.22); m.rotation.x = -0.2;
+      const s2 = panel(0.56, 0.38, mat, x + ox, 1.2, cz - 0.2 + 0.018, '+z', scene, { cast: false, receive: false }); s2.rotation.x = -0.2;
+    }
+    const c = officeChair(); c.position.set(x, 0, cz + 0.95); c.rotation.y = Math.PI;
+    if (PROPS.prop_headset) prop('prop_headset', x - 0.7, 0.95, cz + 0.15, rand() * 6.28, { x: 0.19 });
+  }
+  // the supervisor's desk behind, a big screen on the end wall, binoculars on the console
+  box(2.4, 0.05, 0.9, M.deskWhite, -4.0, 0.76, back + 4.4);
+  box(2.3, 0.72, 0.05, M.metalDark, -4.0, 0.38, back + 4.82);
+  { const c = officeChair(); c.position.set(-4.0, 0, back + 5.1); c.rotation.y = Math.PI; }
+  rbox(0.07, 1.6, 2.8, 0.02, M.frameBlack, x0 + 0.05, 2.05, (cs + back) / 2);
+  const big = canvasTex(1600, 900, (g, w, hh) => {
+    radarDraw(g, hh, hh); g.fillStyle = '#071019'; g.fillRect(hh, 0, w - hh, hh);
+    g.fillStyle = '#4cc3f2'; g.font = FONT(600, 38, "'JetBrains Mono', monospace"); g.fillText('ATC TOWER · EDUCATIONAL', hh + 60, 120);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(500, 64); ['Identify aircraft', 'Find the runway in use', 'Follow the taxiways', 'Listen to the calls'].forEach((t, i) => g.fillText(t, hh + 60, 260 + i * 110, w - hh - 100));
+    g.fillStyle = 'rgba(242,244,248,0.6)'; g.font = FONT(500, 30); g.fillText('For learning only: not an operational ATC system.', hh + 60, hh - 60, w - hh - 100);
+  });
+  panel(2.7, 1.52, new THREE.MeshStandardMaterial({ map: big, emissive: 0xffffff, emissiveMap: big, emissiveIntensity: 0.85, roughness: 0.3 }), x0 + 0.095, 2.05, (cs + back) / 2, '+x');
+  for (const x of [-9.0, 1.5]) { const b = new THREE.Group(); b.position.set(x, 0.98, cz + 0.1); scene.add(b); for (const ox of [-0.05, 0.05]) cyl(0.03, 0.035, 0.16, M.metalDark, ox, 0.03, 0, b, 12).rotation.x = Math.PI / 2; }
+  for (let x = -11; x <= 3; x += 3.5) box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02, back + 4.5, scene, { cast: false, receive: false });
+  plant(lx0 - 0.5, cs - 0.5, { height: 1.5, spread: 0.45, leaves: 70 });
+}
+function radarDraw(g, w, h) {
+  g.fillStyle = '#04100c'; g.fillRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.46;
+  g.strokeStyle = 'rgba(80,220,140,0.45)'; g.lineWidth = Math.max(1, w / 300);
+  for (let i = 1; i <= 4; i++) { g.beginPath(); g.arc(cx, cy, R * i / 4, 0, Math.PI * 2); g.stroke(); }
+  for (let a = 0; a < 12; a++) { g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a * Math.PI / 6) * R, cy + Math.sin(a * Math.PI / 6) * R); g.stroke(); }
+  const sw = g.createRadialGradient(cx, cy, 0, cx, cy, R); sw.addColorStop(0, 'rgba(80,255,150,0.35)'); sw.addColorStop(1, 'rgba(80,255,150,0)');
+  g.fillStyle = sw; g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, R, -0.2, 0.55); g.fill();
+  g.fillStyle = '#7dffb0'; g.font = `${Math.round(w / 34)}px monospace`;
+  for (let i = 0; i < 7; i++) { const a = rand() * 6.28, r = R * (0.25 + rand() * 0.7), x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r; g.fillRect(x - w / 120, y - w / 120, w / 60, w / 60); g.fillText(['AXB', 'IGO', 'AIC', 'VTI', 'QP', 'SEJ', 'UK'][i] + (100 + ((rand() * 899) | 0)), x + w / 50, y - w / 80); }
+}
+function stripsDraw(g, w, h) {
+  g.fillStyle = '#0b1118'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 6; i++) {
+    const y = 12 + i * 50; g.fillStyle = i % 2 ? '#e9e2c8' : '#d8e6f0'; g.fillRect(12, y, w - 24, 42);
+    g.fillStyle = '#1a2230'; g.font = '600 24px monospace'; g.fillText(['IGO 6E214  A320', 'AIC AI805  A21N', 'VTI UK937  A20N', 'AXB IX112  B38M', 'QP 1407   B38M', 'SEJ SG161  B738'][i], 24, y + 29);
+  }
+}
+function worldBoard(g, w, h) {
+  const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#0b163a'); gr.addColorStop(1, '#0f2a5c'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  // a world of dots: a graticule and three pins, the countries the floor's rooms cover
+  g.strokeStyle = 'rgba(76,195,242,0.18)'; g.lineWidth = 2;
+  const mx = 60, my = 190, mw = w - 120, mh = h - 300;
+  for (let i = 0; i <= 12; i++) { g.beginPath(); g.moveTo(mx + mw * i / 12, my); g.lineTo(mx + mw * i / 12, my + mh); g.stroke(); }
+  for (let i = 0; i <= 6; i++) { g.beginPath(); g.moveTo(mx, my + mh * i / 6); g.lineTo(mx + mw, my + mh * i / 6); g.stroke(); }
+  const at = (lon, lat) => [mx + (lon + 180) / 360 * mw, my + (90 - lat) / 180 * mh];
+  for (const [name, lon, lat] of [['India', 78, 22], ['USA', -98, 39], ['South Africa', 24, -29]]) {
+    const [x, y] = at(lon, lat);
+    g.fillStyle = '#00a2e5'; g.beginPath(); g.arc(x, y, 16, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(0,162,229,0.5)'; g.lineWidth = 4; g.beginPath(); g.arc(x, y, 32, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#f2f4f8'; g.font = FONT(600, 44); g.fillText(name, x + 44, y + 14);
+  }
+  g.fillStyle = '#4cc3f2'; g.font = FONT(600, 30, "'JetBrains Mono', monospace"); g.fillText('F3-01 – F3-06', 60, 74);
+  g.fillStyle = '#f2f4f8'; g.font = FONT(600, 62); g.fillText('Global Flight Training Centre', 60, 145, w - 120);
+  g.fillStyle = 'rgba(242,244,248,0.7)'; g.font = FONT(500, 32); g.fillText('Pathways, schools, costs and requirements, country by country', 60, h - 50, w - 120);
+}
+
+// ---------------------------------------------------------------- the campus's rooms, furnished (2F, 3F)
+/* Every room off the upper corridors is a room you walk into: its floor and ceiling, its walls, its lights, its
+   furniture and a screen or board that says what it's for. All lit live (no bake). */
+const dh = (x) => [x - DOOR_W / 2, x + DOOR_W / 2, 0, DOOR_H];
+function roomPlate(xa, xb, za, zb, floorMat, { lights = true } = {}) {
+  const { h } = FF, w = xb - xa, d = za - zb;
+  const fm = floorMat.clone(); fm.map = repeatOf(floorMat.map, w / 1.6, d / 1.6);
+  panel(w, d, fm, (xa + xb) / 2, 0.006, (za + zb) / 2, 'up');
+  panel(w, d, M.ceiling, (xa + xb) / 2, h, (za + zb) / 2, 'down');
+  if (!lights) return;
+  const nx = Math.max(1, Math.round(w / 2.6)), nz = Math.max(1, Math.round(d / 2.6));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const x = xa + w * (i + 0.5) / nx, z = za - d * (j + 0.5) / nz;
+    box(0.62, 0.02, 0.62, M.mullion, x, h - 0.008, z, scene, { cast: false, receive: false });
+    box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02, z, scene, { cast: false, receive: false });
+  }
+}
+const FACE_N = { '+x': [1, 0], '-x': [-1, 0], '+z': [0, 1], '-z': [0, -1] };
+/** a screen on a wall (or a board, glow 0.3): its frame, its picture drawn on a canvas */
+function wallScreen(w, hgt, draw, x, y, z, facing, { glow = 0.8, px = 1600 } = {}) {
+  const tex = canvasTex(px, Math.round(px * hgt / w), draw);
+  const mat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: glow, roughness: 0.32 });
+  const [nx, nz] = FACE_N[facing], alongX = nx === 0;
+  box(alongX ? w + 0.08 : 0.05, hgt + 0.08, alongX ? 0.05 : w + 0.08, M.frameBlack, x + nx * 0.04, y, z + nz * 0.04);   // (clear of the wall's other face)
+  panel(w, hgt, mat, x + nx * 0.07, y, z + nz * 0.07, facing, scene, { cast: false, receive: false });
+}
+/** the house slide: an eyebrow, a title, a list (each a line or [title, line]) */
+function slideDraw(eyebrow, title, items, { cols = 1, foot = null } = {}) {
+  return (g, w, h) => {
+    const bg = g.createLinearGradient(0, 0, w, h); bg.addColorStop(0, '#0f1b48'); bg.addColorStop(1, '#0a1336'); g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    const k = w / 1600;
+    g.fillStyle = '#4cc3f2'; g.font = FONT(600, 28 * k, "'JetBrains Mono', monospace"); g.fillText(eyebrow.toUpperCase(), 80 * k, 100 * k, w - 160 * k);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(500, 72 * k, DISPLAY); g.fillText(title, 80 * k, 200 * k, w - 160 * k);
+    const per = Math.ceil(items.length / cols), colW = (w - 160 * k) / cols, rowH = Math.min(130 * k, (h - 300 * k - (foot ? 80 * k : 0)) / per);
+    items.forEach((it, i) => {
+      const [t, d] = Array.isArray(it) ? it : [it, null];
+      const x = 80 * k + Math.floor(i / per) * colW, y = 300 * k + (i % per) * rowH;
+      g.fillStyle = '#00a2e5'; g.fillRect(x, y - 30 * k, 8 * k, d ? 74 * k : 40 * k);
+      g.fillStyle = '#f2f4f8'; g.font = FONT(700, 38 * k); g.fillText(t, x + 30 * k, y, colW - 60 * k);
+      if (d) { g.fillStyle = 'rgba(242,244,248,0.72)'; g.font = FONT(500, 28 * k); g.fillText(d, x + 30 * k, y + 40 * k, colW - 60 * k); }
+    });
+    if (foot) { g.fillStyle = 'rgba(242,244,248,0.6)'; g.font = `italic ${FONT(500, 30 * k, DISPLAY)}`; g.fillText(foot, 80 * k, h - 60 * k, w - 160 * k); }
+    g.fillStyle = '#00a2e5'; g.fillRect(0, h - 12 * k, w, 12 * k);
+  };
+}
+/** a plain desk: a top, two end panels, a modesty panel on the side away from the sitter (facing: where the sitter looks) */
+function desk(x, z, w, d, yaw = 0, { top = M.deskWhite, legs = M.metalDark } = {}) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = yaw; scene.add(g);
+  box(w, 0.04, d, top, 0, 0.75, 0, g);
+  for (const s2 of [-1, 1]) box(0.04, 0.73, d - 0.06, legs, s2 * (w / 2 - 0.04), 0.365, 0, g);
+  box(w - 0.1, 0.4, 0.02, legs, 0, 0.5, d / 2 - 0.05, g);
+  return g;
+}
+const faceTo = (o, x, z) => { o.rotation.y = Math.atan2(x - o.position.x, z - o.position.z); return o; };
+function chairAt(x, z, lookX, lookZ) { const c = officeChair(); c.position.set(x, 0, z); return faceTo(c, lookX, lookZ); }
+function roundTable(x, z, r, n, { chairR = r + 0.55 } = {}) {
+  cyl(r, r, 0.04, M.deskWhite, x, 0.74, z, scene, 40);
+  cyl(0.05, 0.06, 0.72, M.metalDark, x, 0.36, z, scene, 12);
+  cyl(0.32, 0.36, 0.03, M.metalDark, x, 0.015, z, scene, 24);
+  for (let i = 0; i < n; i++) { const a = (i + 0.5) * Math.PI * 2 / n; chairAt(x + Math.cos(a) * chairR, z + Math.sin(a) * chairR, x, z); }
+}
+/** a free-standing screen on a foot (a kiosk), facing the given way */
+function kiosk(x, z, yaw, draw) {
+  const t = new THREE.Group(); t.position.set(x, 0, z); t.rotation.y = yaw; scene.add(t);
+  rbox(0.7, 1.75, 0.12, 0.03, new THREE.MeshStandardMaterial({ color: 0x18234f, roughness: 0.35, metalness: 0.3 }), 0, 0.9, 0, t);
+  box(0.55, 0.05, 0.4, M.metalDark, 0, 0.025, 0, t);
+  const tex = canvasTex(440, 1000, draw);
+  panel(0.6, 1.36, new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.85, roughness: 0.3 }), 0, 1.05, 0.065, '+z', t, { cast: false, receive: false });
+  return t;
+}
+const kioskDraw = (eyebrow, title, lines, accent = '#00a2e5') => (c, w, h) => {
+  const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0e1840'); gr.addColorStop(1, '#13306a'); c.fillStyle = gr; c.fillRect(0, 0, w, h);
+  c.fillStyle = accent; c.font = FONT(600, 34, "'JetBrains Mono', monospace"); c.fillText(eyebrow, 36, 96, w - 72);
+  c.fillStyle = '#f2f4f8'; let fs = 62; c.font = FONT(500, fs, DISPLAY);
+  const words = title.split(' '); while (fs > 36 && Math.max(...words.map((wd) => c.measureText(wd).width)) > w - 72) { fs -= 4; c.font = FONT(500, fs, DISPLAY); }
+  let line = '', y = 200;
+  for (const wd of words) { if (c.measureText(line + wd).width > w - 72 && line) { c.fillText(line.trim(), 36, y); y += fs * 1.15; line = ''; } line += wd + ' '; }
+  c.fillText(line.trim(), 36, y);
+  c.fillStyle = accent; c.fillRect(36, y + 36, 70, 6);
+  c.font = FONT(500, 30); c.fillStyle = 'rgba(242,244,248,0.8)';
+  lines.forEach((t, i) => c.fillText('· ' + t, 36, y + 110 + i * 52, w - 72));
+};
+function deskMonitor(x, z, yaw) { const m = monitorUnit(scene, 'desk'); m.position.set(x, 0.77, z); m.rotation.y = yaw; return m; }
+
+/** 2F: the type-rating centre and the question banks (north), cadet selection, the aptitude lab, interviews (south) */
+function furnishSecond(wall) {
+  const { h, x0, x1, front, back } = FF, { cn, cs, lx0, lz1 } = UF, R = RT;
+  const carpet = new THREE.MeshStandardMaterial({ map: R.carpet, roughness: 1 }), planks = new THREE.MeshStandardMaterial({ map: R.planks, roughness: 0.85 });
+  // walls: the type-rating room's west side (over the simulator hall's dark wall), between the two north rooms, the
+  // north-east end; the south rooms' back wall, their partitions, the end, the interview room's east side
+  wallAlongZ(-0.18, front, cn, h, '+x', [], wall);
+  wallAlongZ(5.6, front, cn, h, '+x', [], wall);
+  wallAlongZ(x1, front, cn, h, '-x', [], wall);
+  wallAlongX(x0, lx0, back, h, '+z', [], wall);
+  wallAlongZ(x0, cs, back, h, '+x', [], wall);
+  wallAlongZ(-9.0, cs, back, h, '+x', [], wall);
+  wallAlongZ(-4.8, cs, back, h, '+x', [], wall);
+  wallAlongZ(lx0, lz1, back, h, '-x', [], wall);
+  roomPlate(-0.2, 5.6, front, cn, carpet); roomPlate(5.6, x1, front, cn, planks);
+  roomPlate(x0, -9.0, cs, back, carpet); roomPlate(-9.0, -4.8, cs, back, carpet); roomPlate(-4.8, lx0, cs, back, planks);
+  // (a solid slab behind the back wall and the west end: thin walls let the sun's shadow leak in at their joints)
+  box(lx0 - x0 + 0.6, h + 0.4, 0.3, wall, (x0 + lx0) / 2, h / 2, back - 0.17);
+  box(0.3, h + 0.4, cs - back + 0.6, wall, x0 - 0.17, h / 2, (cs + back) / 2);
+
+  // F2-09 Type Rating Preparation Centre: a class facing the systems screen, a procedures trainer by the window
+  wallScreen(3.0, 1.69, slideDraw('F2-09 · F2-10 · F2-11 · Type rating preparation', 'Systems, procedures, SOPs',
+    [['Aircraft familiarisation', 'Cockpit layout, instruments, aircraft systems'], ['Technical & procedures', 'Aircraft technical learning, SOP familiarisation'], ['Type rating preparation', 'The pathway, its requirements, our service details']],
+    { foot: 'Preparation for type rating: we say clearly what is and isn’t included.' }), 5.6, 1.85, -5.0, '-x');
+  for (const dx of [1.0, 2.7]) for (const dz of [-3.9, -5.3, -6.7]) {
+    const u = prop('prop_class_desk', dx, 0, dz, -Math.PI / 2 + (rand() - 0.5) * 0.04, { x: 1.15, y: 0.86, z: 1.2 });
+    if (u) { const lx = dx + 0.28; prop('prop_laptop', lx, topOf(u, lx, dz, 0.76), dz, 0, { z: 0.33 }); }
+  }
+  { // the procedures trainer: a desk, the glareshield's displays, two seats facing out
+    desk(1.6, -1.3, 2.4, 0.8, Math.PI);
+    const panelTex = canvasTex(1600, 400, cockpitDraw);
+    const gs = new THREE.Group(); gs.position.set(1.6, 1.08, -1.05); gs.rotation.y = Math.PI; scene.add(gs);   // (facing the seats)
+    const tilt = new THREE.Group(); tilt.rotation.x = -0.35; gs.add(tilt);
+    box(2.36, 0.64, 0.04, M.frameBlack, 0, 0, -0.025, tilt);
+    panel(2.3, 0.58, new THREE.MeshStandardMaterial({ map: panelTex, emissive: 0xffffff, emissiveMap: panelTex, emissiveIntensity: 0.9, roughness: 0.3 }), 0, 0, 0.0, '+z', tilt, { cast: false, receive: false });
+    for (const sx of [1.0, 2.2]) chairAt(sx, -2.05, sx, 0);
+  }
+  plant(5.1, -8.6, { height: 1.4, spread: 0.45, leaves: 70 });
+
+  // F2-06 Question Banks: carrels along the windows, a pod of four screens, the bank's screen and shelves
+  { const zc = front - 0.6;
+    box(x1 - 6.2, 0.04, 0.6, M.wood, (6.0 + x1) / 2, 0.74, zc);
+    for (let x = 6.1; x <= x1 - 0.2; x += 1.3) box(0.03, 0.45, 0.6, M.fabricAccent, x, 0.98, zc);
+    for (let x = 6.75; x < x1 - 0.5; x += 1.3) { const c = studentChair(x, zc - 0.6); if (c) c.rotation.y = (rand() - 0.5) * 0.3; box(0.22, 0.012, 0.3, M.paper, x + 0.1, 0.765, zc + 0.05).rotation.y = (rand() - 0.5) * 0.5; } }
+  for (const [ox, oz, yaw] of [[-0.62, -0.42, 0], [0.62, -0.42, 0], [-0.62, 0.42, Math.PI], [0.62, 0.42, Math.PI]]) {
+    const x = 9.8 + ox, z = -5.4 + oz;
+    desk(x, z, 1.2, 0.8, yaw);
+    deskMonitor(x, z + (yaw ? 0.15 : -0.15), yaw ? Math.PI : 0);
+    chairAt(x, z + (yaw ? 0.75 : -0.75), x, z);
+  }
+  box(0.03, 0.5, 1.6, M.fabricAccent, 9.8, 1.0, -5.4);
+  wallScreen(2.8, 1.58, slideDraw('F2-06 · F2-12 · F2-16 · Question banks', 'Practice, in one place',
+    [['Cadet selection', 'Practice material and question sets by stage'], ['Type rating', 'Practice questions and learning resources'], ['Airline preparation', 'Organised question practice']]), 5.6, 1.85, -5.2, '+x');
+  bookshelf(x1, -6.9, -1, { bw: 2.4 });
+  plant(x1 - 0.5, -8.6, { height: 1.6, spread: 0.5, leaves: 80 });
+
+  // F2-01 Cadet Selection Centre: the pathway on the end wall, a round table, a counsellor's desk at the back
+  wallScreen(3.4, 1.9, slideDraw('F2-01 · F2-02 · Cadet selection', 'From eligibility to the right seat',
+    [['Eligibility', 'Who can apply, and when'], ['Selection stages', 'Written, aptitude, interview, medical'], ['Airline programmes', 'Programme by programme, as verified'], ['Preparation', 'How we help, step by step']]), x0, 1.85, -16.6, '+x');
+  roundTable(-11.3, -16.4, 0.55, 4);
+  desk(-11.3, -20.7, 1.5, 0.75, Math.PI); deskMonitor(-11.3, -20.85, Math.PI);
+  chairAt(-11.3, -21.55, -11.3, -20.7);
+  for (const sx of [-11.75, -10.85]) chairAt(sx, -19.75, -11.3, -20.7);
+  { const s = sofa(1.5, { seats: 2 }); s.position.set(-9.5, 0, -13.9); s.rotation.y = -Math.PI / 2; }
+  plant(x0 + 0.45, -12.1, { height: 1.5, spread: 0.45, leaves: 70 });
+
+  // F2-03 Aptitude & Psychometric Lab: a computer lab facing the practice screen on the back wall
+  wallScreen(3.2, 1.8, slideDraw('F2-03 · Aptitude & psychometric lab', 'Practise the assessments',
+    [['Aptitude exercises', 'Numerical, verbal, spatial, attention'], ['Psychometric practice', 'Personality and situational judgement'], ['Familiarisation', 'The formats, the timing, the interface']]), -6.9, 1.85, back, '+z');
+  for (const x of [-7.95, -5.85]) for (const z of [-15.0, -16.8, -18.6, -20.4]) {
+    desk(x, z, 1.3, 0.7, 0);
+    deskMonitor(x, z - 0.15, 0);
+    box(0.42, 0.015, 0.14, M.metalDark, x, 0.775, z + 0.12);
+    chairAt(x, z + 0.72, x, z - 2);
+  }
+
+  // F2-04 Interview & Assessment Centre: the interview panel's table, a group-discussion table, a waiting sofa
+  wallScreen(3.4, 1.9, slideDraw('F2-04 · F2-05 · F2-13 · F2-14 · F2-15', 'Interview & assessment',
+    [['Interviews', 'HR, personal and technical'], ['Group discussion', 'Communication practice and feedback'], ['Airline interviews', 'Selection overview and preparation'], ['HR & personality', 'Presentation, communication, assessment']], { cols: 2 }), 1.8, 1.9, back, '+z');
+  desk(1.8, -20.6, 2.8, 0.9, Math.PI, { top: M.wood });
+  for (const ox of [-0.9, 0, 0.9]) chairAt(1.8 + ox, -21.4, 1.8 + ox, -19);
+  chairAt(1.8, -19.4, 1.8, -21);
+  roundTable(-2.0, -17.4, 0.95, 8);
+  { const s = sofa(1.8, { seats: 3 }); s.position.set(lx0 - 0.5, 0, -15.0); s.rotation.y = -Math.PI / 2; }
+  wallScreen(2.4, 1.35, slideDraw('Group discussion', 'Today’s topics', ['Is automation making pilots safer?', 'Should cadet training be state-funded?', 'Sustainable aviation: hype or plan?']), -4.8, 1.85, -17.4, '+x', { px: 1400 });
+  plant(-4.3, -22.1, { height: 1.6, spread: 0.5, leaves: 80 });
+  plant(lx0 - 0.45, -22.1, { height: 1.4, spread: 0.45, leaves: 70 });
+}
+/** a glass cockpit's displays across the glareshield: two PFDs, two NDs, the engine display in the middle */
+function cockpitDraw(g, w, h) {
+  g.fillStyle = '#16191f'; g.fillRect(0, 0, w, h);
+  const scr = (x, kind) => {
+    const s = h * 0.78, y = h * 0.11;
+    g.fillStyle = '#05070a'; g.fillRect(x, y, s, s);
+    if (kind === 'pfd') {
+      g.fillStyle = '#2a6fd6'; g.fillRect(x + s * 0.18, y + s * 0.1, s * 0.64, s * 0.4);
+      g.fillStyle = '#8a5a2b'; g.fillRect(x + s * 0.18, y + s * 0.5, s * 0.64, s * 0.4);
+      g.strokeStyle = '#f2e21a'; g.lineWidth = 6; g.beginPath(); g.moveTo(x + s * 0.32, y + s * 0.5); g.lineTo(x + s * 0.68, y + s * 0.5); g.stroke();
+      g.fillStyle = '#eee'; g.fillRect(x + s * 0.03, y + s * 0.15, s * 0.12, s * 0.7); g.fillRect(x + s * 0.85, y + s * 0.15, s * 0.12, s * 0.7);
+    } else if (kind === 'nd') {
+      g.strokeStyle = '#eee'; g.lineWidth = 3; g.beginPath(); g.arc(x + s / 2, y + s * 0.82, s * 0.62, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
+      g.strokeStyle = '#d23cd2'; g.lineWidth = 5; g.beginPath(); g.moveTo(x + s / 2, y + s * 0.82); g.lineTo(x + s * 0.62, y + s * 0.4); g.lineTo(x + s * 0.55, y + s * 0.16); g.stroke();
+      g.fillStyle = '#f2e21a'; g.beginPath(); g.moveTo(x + s / 2, y + s * 0.76); g.lineTo(x + s * 0.47, y + s * 0.86); g.lineTo(x + s * 0.53, y + s * 0.86); g.fill();
+    } else {
+      g.strokeStyle = '#4fe07a'; g.lineWidth = 6;
+      for (const cx of [0.3, 0.7]) for (const cy of [0.3, 0.62]) { g.beginPath(); g.arc(x + s * cx, y + s * cy, s * 0.13, Math.PI, Math.PI * 1.75); g.stroke(); }
+      g.fillStyle = '#4fe07a'; g.fillRect(x + s * 0.1, y + s * 0.86, s * 0.8, 4);
+    }
+  };
+  const s = h * 0.78, gap = (w - s * 5) / 6;
+  ['pfd', 'nd', 'eng', 'nd', 'pfd'].forEach((k, i) => scr(gap + i * (s + gap), k));
+}
+
+/** 3F: flight training abroad, the FTO directory, admissions and the airside experience zone (north) */
+function furnishThird(wall) {
+  const { h, x0, x1, front } = FF, { cn } = UF, R = RT;
+  const carpet = new THREE.MeshStandardMaterial({ map: R.carpet, roughness: 1 }), planks = new THREE.MeshStandardMaterial({ map: R.planks, roughness: 0.85 });
+  wallAlongZ(x0, front, cn, h, '+x', [], wall);
+  for (const x of [-8.8, -4.3, 0.4]) wallAlongZ(x, front, cn, h, '+x', [], wall);
+  wallAlongZ(x1, front, cn, h, '-x', [], wall);
+  roomPlate(x0, -8.8, front, cn, carpet); roomPlate(-8.8, -4.3, front, cn, carpet); roomPlate(-4.3, 0.4, front, cn, planks);
+  roomPlate(0.4, x1, front, cn, new THREE.MeshStandardMaterial({ map: canvasTex(64, 64, (g) => { g.fillStyle = '#3a414c'; g.fillRect(0, 0, 64, 64); }), roughness: 0.6 }));
+
+  // F3-01..03 Flight Training Abroad: the world on the end wall, a kiosk per country, a globe
+  wallScreen(3.6, 2.08, worldBoard, x0, 1.85, -4.8, '+x', { glow: 0.7, px: 1400 });
+  [['F3-01 · INDIA', 'India Flight Training', ['Training pathways', 'Available schools', 'Admission guidance']],
+   ['F3-02 · USA', 'USA Flight Training', ['Training pathways', 'School information', 'Requirements']],
+   ['F3-03 · SOUTH AFRICA', 'South Africa Flight Training', ['Training pathways', 'Licensing considerations']]].forEach(([e, t, l], i) => kiosk(-9.3, -2.2 - i * 2.2, -Math.PI / 2, kioskDraw(e, t, l)));
+  cyl(0.4, 0.4, 0.04, M.wood, -11.4, 0.62, -5.4, scene, 32); cyl(0.04, 0.05, 0.6, M.metalDark, -11.4, 0.3, -5.4, scene, 12);
+  if (PROPS.sand_globe) prop('sand_globe', -11.4, 0.64, -5.4, 0.6, { y: 0.42 });
+  for (const [x, z] of [[-12.2, -4.8], [-10.6, -6.0]]) chairAt(x, z, -11.4, -5.4);
+
+  // F3-04, F3-05 FTO Directory & Comparison: a table for six, the comparison on the wall
+  desk(-6.55, -4.6, 1.1, 3.2, 0, { top: M.wood });
+  for (const sx of [-1, 1]) for (const z of [-3.5, -4.6, -5.7]) chairAt(-6.55 + sx * 0.95, z, -6.55, z);
+  wallScreen(3.0, 1.69, compareDraw, -4.3, 1.85, -4.6, '-x');
+  plant(-8.3, -1.0, { height: 1.4, spread: 0.45, leaves: 70 });
+
+  // F3-06 International Admission Centre: two advisers' desks, the documents board, shelves
+  for (const z of [-2.6, -6.0]) {
+    desk(-2.0, z, 1.5, 0.75, Math.PI, { top: M.wood }); deskMonitor(-2.0, z + 0.15, Math.PI);
+    chairAt(-2.0, z + 0.8, -2.0, z);
+    for (const ox of [-0.42, 0.42]) chairAt(-2.0 + ox, z - 0.8, -2.0, z);
+  }
+  wallScreen(2.2, 1.24, slideDraw('F3-06 · International admissions', 'Your documents', ['Passport and visa guidance', 'Medical and licensing papers', 'Admission coordination'], { cols: 1 }), -4.3, 1.85, -4.3, '+x', { px: 1400, glow: 0.6 });
+  bookshelf(0.4, -4.3, -1, { bw: 2.0 });
+  plant(0.0, -8.6, { height: 1.5, spread: 0.45, leaves: 70 });
+
+  // HGR, FX Airside Experience Zone: a big model airliner, the game kiosks, a flight-experience seat
+  { const pl = new THREE.Group(); pl.position.set(7.0, 0, -4.8); scene.add(pl);
+    cyl(0.9, 1.0, 0.5, M.deskWhite, 0, 0.25, 0, pl, 40); cyl(0.92, 0.92, 0.02, M.cyanLine, 0, 0.5, 0, pl, 40, { cast: false });
+    cyl(0.03, 0.03, 1.0, M.metal, 0, 1.0, 0, pl, 10);
+    const plane = airliner(); plane.scale.setScalar(2.4); plane.position.set(0, 1.55, 0); plane.rotation.order = 'YZX'; plane.rotation.set(0, -0.7, 0.08); pl.add(plane); }
+  [['LANDING CHALLENGE', 'Land it on the centreline', ['Crosswind, gusts, low cloud', 'Scored on touchdown'], '#ffc531'],
+   ['ATC CHALLENGE', 'Clear the traffic', ['Sequence arrivals', 'Hold short, line up, cleared'], '#4fe07a'],
+   ['QUIZ ARENA', 'Aviation quiz', ['Aircraft identification', 'Rules of the air'], '#4cc3f2']].forEach(([e, t, l, a], i) => kiosk(x1 - 0.5, -2.2 - i * 2.4, -Math.PI / 2, kioskDraw(e, t, l, a)));
+  { // the flight-experience seat: three screens wrapped round a seat, facing the windows
+    const sx = 2.6, sz = -2.4;
+    for (const [ox, a] of [[-0.95, 0.6], [0, 0], [0.95, -0.6]]) {
+      const tex = canvasTex(800, 450, (g, w, hh) => { const gr = g.createLinearGradient(0, 0, 0, hh); gr.addColorStop(0, '#5d9be0'); gr.addColorStop(0.55, '#cfe4f7'); gr.addColorStop(0.56, '#6b7d4a'); gr.addColorStop(1, '#3d4a2c'); g.fillStyle = gr; g.fillRect(0, 0, w, hh); if (!ox) { g.fillStyle = '#2f3237'; g.beginPath(); g.moveTo(w * 0.47, hh); g.lineTo(w * 0.49, hh * 0.56); g.lineTo(w * 0.51, hh * 0.56); g.lineTo(w * 0.53, hh); g.fill(); } });
+      const s = new THREE.Group(); s.position.set(sx + ox, 1.15, sz + 0.9 - Math.abs(ox) * 0.3); s.rotation.y = a + Math.PI; scene.add(s);
+      box(1.0, 0.6, 0.04, M.frameBlack, 0, 0, -0.025, s);
+      panel(0.96, 0.54, new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.8, roughness: 0.3 }), 0, 0, 0.0, '-z', s, { cast: false, receive: false });
+    }
+    cyl(0.03, 0.03, 0.9, M.metalDark, sx, 0.45, sz + 0.95, scene, 8);
+    chairAt(sx, sz, sx, sz + 2);
+    box(0.06, 0.3, 0.06, M.metalDark, sx + 0.25, 0.6, sz + 0.35);   // the sidestick
+  }
+  wallScreen(3.0, 1.69, slideDraw('HGR · FX · Airside experience zone · coming soon', 'Explore, fly, play',
+    ['Aircraft Explorer', 'Cockpit Familiarisation', 'Flight Experience', 'Landing Challenge', 'ATC Challenge', 'Aircraft Identification', 'Aviation Quiz Arena'], { cols: 2, foot: 'Educational experiences and games: not operational flight training.' }), 0.4, 1.85, -5.2, '+x');
+  plant(x1 - 0.5, -8.6, { height: 1.6, spread: 0.5, leaves: 80 });
+}
+function compareDraw(g, w, h) {
+  g.fillStyle = '#0b163a'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#4cc3f2'; g.font = FONT(600, 28, "'JetBrains Mono', monospace"); g.fillText('F3-04 · F3-05 · FTO DIRECTORY & COMPARISON', 70, 90);
+  g.fillStyle = '#f2f4f8'; g.font = FONT(500, 64, DISPLAY); g.fillText('Schools, side by side', 70, 180);
+  const cols = ['', 'School A', 'School B', 'School C'], rows = ['Location', 'Fleet', 'Pathway', 'Est. cost', 'Duration'];
+  const cx = [70, 420, 820, 1220], y0 = 280, rh = 104;
+  g.font = FONT(700, 34); cols.forEach((c, i) => { g.fillStyle = '#4cc3f2'; g.fillText(c, cx[i], y0); });
+  rows.forEach((r, j) => {
+    const y = y0 + 60 + j * rh;
+    g.fillStyle = j % 2 ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.07)'; g.fillRect(50, y - 50, w - 100, rh - 10);
+    g.fillStyle = '#f2f4f8'; g.font = FONT(600, 32); g.fillText(r, cx[0], y);
+    for (let i = 1; i < 4; i++) { g.fillStyle = 'rgba(242,244,248,0.35)'; g.fillRect(cx[i], y - 18, 180 + ((i * 7 + j * 13) % 5) * 30, 14); }
+  });
+  g.fillStyle = 'rgba(242,244,248,0.55)'; g.font = FONT(500, 26); g.fillText('Verified profiles only. Figures shared on enquiry.', 70, h - 40);
+}
+
+/* The first floor's Learning Centre (campus.js: F1-03, F1-08, F1-09, F1-12): a corridor behind the landing hall,
+   through the door at the hall's west end, and four rooms off it along the back of the building. Part of the baked
+   interior (re-bake after changing it: tools/bake_lobby.md). */
+const LC = { z0: -14.6, z1: -16.8, splits: [-1.3, 2.4, 6.1, 9.8, 13.6], door: -0.35 };
+const LC_ROOMS = [['F1-03', 0.55], ['F1-08', 4.25], ['F1-09', 7.95], ['F1-12', 11.7]];
+function learningCentre() {
+  const { h, x1, back, mid, liftWall } = FF, R = RT, { z0, z1, splits } = LC;
+  const wall = new THREE.MeshStandardMaterial({ color: 0xebe8e2, roughness: 0.92, side: THREE.DoubleSide });
+  const rect = (xa, xb, za, zb, mat, y, face) => panel(xb - xa, za - zb, mat, (xa + xb) / 2, y, (za + zb) / 2, face);
+  const tiles = M.floor.clone(); tiles.map = repeatOf(M.floor.map, (x1 - mid) / 2.4, (z0 - z1) / 2.4);
+  const carpet = new THREE.MeshStandardMaterial({ map: repeatOf(R.carpet, 8, 3.5), roughness: 1 }); CARPET.push(carpet);
+  const planks = new THREE.MeshStandardMaterial({ map: repeatOf(R.planks, 2, 3), roughness: 0.85 });
+  // the corridor: its floor, ceiling and walls (the hall's back wall is its north side as far as the lift)
+  rect(mid, x1, z0, z1, tiles, 0.005, 'up'); rect(mid, x1, z0, z1, M.ceiling, h, 'down');
+  wallAlongX(liftWall, x1, z0, h, '-z', [], wall);
+  wallAlongX(mid, x1, z1, h, '+z', LC_ROOMS.map(([, x]) => [x - DOOR_W / 2, x + DOOR_W / 2, 0, DOOR_H]), wall);
+  wallAlongZ(x1, FF.studyBack, back, h, '-x', [], wall);
+  for (const [xa, xb, z, s] of [[mid, x1, z1, 1], [liftWall, x1, z0, -1]]) box(xb - xa, 0.09, 0.015, M.skirting, (xa + xb) / 2, 0.045, z + s * 0.02);
+  for (let x = 0.6; x < x1; x += 3.2) { box(0.62, 0.02, 0.62, M.mullion, x, h - 0.008, (z0 + z1) / 2, scene, { cast: false, receive: false }); box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02, (z0 + z1) / 2, scene, { cast: false, receive: false }); }
+  // the rooms: back wall, partitions, floors, ceilings, lights, doors
+  wallAlongX(mid, x1, back, h, '+z', [], wall);
+  for (const x of splits.slice(1, -1)) wallAlongZ(x, z1, back, h, '+x', [], wall);
+  splits.slice(0, -1).forEach((xa, i) => {
+    const xb = splits[i + 1], mat = i === 3 ? planks : carpet;
+    rect(xa, xb, z1, back, mat, 0.005, 'up'); rect(xa, xb, z1, back, M.ceiling, h, 'down');
+    for (const z of [-18.4, -21.0]) { const x = (xa + xb) / 2; box(0.62, 0.02, 0.62, M.mullion, x, h - 0.008, z, scene, { cast: false, receive: false }); box(0.58, 0.01, 0.58, M.lightPanel, x, h - 0.02, z, scene, { cast: false, receive: false }); }
+    box(xb - xa, 0.09, 0.015, M.skirting, (xa + xb) / 2, 0.045, back + 0.02);
+  });
+  for (const [code, x] of LC_ROOMS) {
+    const r = roomOf(code);
+    roomDoor(r.id, r.name, x, z1, '+z', r.code);
+    DOOR_SPOTS[r.id] = { floor: 1, x, z: z1, side: 1 };
+  }
+  roomDoor('F1X', 'Learning Centre', LC.door, z0, '+z', 'F1');
+  DOOR_SPOTS.F1X = { floor: 1, x: LC.door, z: z0, side: 1 };
+  const bz = back + 0.02;
+
+  // F1-03 Recorded Learning: a viewing room, desks facing the screen on the back wall
+  lcScreen(2.9, 1.63, slideDraw('F1-03 · F1-04 · F1-07 · Recorded learning', 'Learn at your own pace',
+    [['CPL recorded sessions', 'Course modules, sample lectures, access'], ['ATPL recorded sessions', 'Course modules, package details'], ['Recorded self-study', 'Guidance modules and demonstrations']]), 0.55, 1.75, bz, '+z');
+  for (const dz of [-18.6, -20.0]) for (const dx of [-0.35, 1.45]) {
+    box(1.4, 0.04, 0.6, M.deskWhite, dx, 0.74, dz);
+    for (const sx of [-1, 1]) box(0.04, 0.72, 0.56, M.metalDark, dx + sx * 0.66, 0.36, dz);
+    box(0.32, 0.012, 0.22, M.metal, dx, 0.765, dz - 0.05);
+    const lid = box(0.32, 0.2, 0.012, M.metal, dx, 0.87, dz - 0.17); lid.rotation.x = -0.25;
+    const c = studentChair(dx, dz + 0.55); if (c) c.rotation.y = Math.PI;
+  }
+
+  // F1-08 RTR Part II Simulation Centre: practice booths along both walls, the session screen, the disclaimer
+  lcScreen(2.6, 1.46, rtrDraw, 4.25, 1.75, bz, '+z');
+  for (const [wx, dir] of [[2.4, 1], [6.1, -1]]) for (const z of [-18.0, -19.4, -20.8]) {
+    box(0.6, 0.04, 1.2, M.deskWhite, wx + dir * 0.32, 0.74, z);
+    box(0.6, 0.5, 0.03, M.fabricAccent, wx + dir * 0.32, 1.0, z - 0.62);
+    const m = monitorUnit(scene, 'desk'); m.position.set(wx + dir * 0.18, 0.76, z); m.rotation.y = dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    cyl(0.07, 0.07, 0.05, M.metalDark, wx + dir * 0.45, 0.785, z + 0.4, scene, 16);
+    const c = studentChair(wx + dir * 0.95, z); if (c) c.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+  }
+
+  // F1-09 Question Practice & PAQ Centre: computer desks facing the practice screen
+  lcScreen(2.9, 1.63, slideDraw('F1-09 · F1-10 · F1-11 · Question practice', 'Practise, test, review',
+    [['Question practice', 'Topic-, chapter- and subject-wise, timed tests'], ['CPL & ATPL question bank', 'By licence level and subject'], ['PAQ archive', 'Previously attempted questions, where verified']]), 7.95, 1.75, bz, '+z');
+  for (const dz of [-18.5, -20.1]) for (const dx of [7.05, 8.85]) {
+    box(1.3, 0.04, 0.66, M.deskWhite, dx, 0.74, dz);
+    for (const sx of [-1, 1]) box(0.04, 0.72, 0.6, M.metalDark, dx + sx * 0.61, 0.36, dz);
+    const m = monitorUnit(scene, 'desk'); m.position.set(dx, 0.76, dz - 0.16);
+    const c = studentChair(dx, dz + 0.6); if (c) c.rotation.y = Math.PI;
+  }
+
+  // F1-12 Study Material Library: shelves on the end and back walls, a reading table, an armchair and a lamp
+  libCase(11.3, back, 2.3, '+z');           // on the back wall
+  libCase(x1, -19.2, 3.6, '-x', 2);         // on the end wall
+  box(1.8, 0.05, 0.9, M.wood, 11.2, 0.75, -18.6);
+  for (const sx of [-1, 1]) box(0.06, 0.73, 0.8, M.woodDark, 11.2 + sx * 0.82, 0.365, -18.6);
+  for (const [cx, cz] of [[10.7, -17.95], [11.7, -17.95], [10.7, -19.25], [11.7, -19.25]]) { const c = studentChair(cx, cz); if (c) c.rotation.y = cz > -18.6 ? Math.PI : 0; }
+  for (const [bx, bz2, k] of [[10.9, -18.5, 2], [11.6, -18.75, 5]]) box(0.24, 0.04, 0.32, M.books[k], bx, 0.795, bz2);
+  { const a = sofa(0.82, { seats: 1 }); a.position.set(10.9, 0, -21.3); a.rotation.y = 0.5; }
+  cyl(0.2, 0.2, 0.02, M.metalDark, 10.4, 0.01, -21.95, scene, 20); cyl(0.015, 0.015, 1.5, M.metalDark, 10.4, 0.75, -21.95, scene, 8);
+  cyl(0.12, 0.2, 0.22, M.lightWarm, 10.4, 1.55, -21.95, scene, 20, { cast: false });
+  // the corridor's end wall: a framed chart
+  box(0.04, 1.08, 1.5, M.frameBlack, x1 - 0.03, 1.6, (z0 + z1) / 2);
+  panel(1.43, 1.0, new THREE.MeshStandardMaterial({ map: RT.chart, roughness: 0.7 }), x1 - 0.055, 1.6, (z0 + z1) / 2, '-x');
+}
+/** an open bookcase against a wall (wx, wz: the wall's line and the case's middle along it), five shelves of books */
+function libCase(wx, wz, w, facing, seed = 0) {
+  const g = new THREE.Group(), [nx, nz] = FACE_N[facing];
+  g.position.set(wx, 0, wz); g.rotation.y = Math.atan2(nx, nz); scene.add(g);
+  box(w, 2.1, 0.03, M.woodDark, 0, 1.05, 0.035, g);
+  for (const sx of [-1, 1]) box(0.04, 2.1, 0.36, M.woodDark, sx * (w / 2 - 0.02), 1.05, 0.2, g);
+  box(w, 0.04, 0.36, M.woodDark, 0, 2.1, 0.2, g);
+  const n = Math.floor((w - 0.2) / 0.16);
+  for (let i = 0; i < 5; i++) {
+    const sy = 0.06 + i * 0.41;
+    box(w - 0.08, 0.03, 0.34, M.wood, 0, sy, 0.2, g);
+    for (let b2 = 0; b2 < n; b2++) {
+      if ((b2 * 7 + i * 3 + seed) % 11 === 0) continue;     // a gap here and there
+      const bh = 0.24 + ((b2 + seed) % 4) * 0.025;
+      box(0.06 + ((b2 + i) % 3) * 0.015, bh, 0.24, M.books[(b2 + i * 3 + seed) % 8], -w / 2 + 0.17 + b2 * 0.16, sy + 0.015 + bh / 2, 0.2, g);
+    }
+  }
+}
+/** a screen on a first-floor wall (baked with the room): a frame and its picture */
+function lcScreen(w, hgt, draw, x, y, z, facing) {
+  const tex = canvasTex(1600, Math.round(1600 * hgt / w), draw);
+  const [nx, nz] = FACE_N[facing], alongX = nx === 0;
+  box(alongX ? w + 0.08 : 0.05, hgt + 0.08, alongX ? 0.05 : w + 0.08, M.frameBlack, x + nx * 0.04, y, z + nz * 0.04);
+  panel(w, hgt, new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.8, roughness: 0.32 }), x + nx * 0.07, y, z + nz * 0.07, facing, scene, { cast: false, receive: false });
+}
+/** the RTR practice session: a timer, the question, the navigation, and what it is not */
+function rtrDraw(g, w, h) {
+  g.fillStyle = '#0b163a'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#4cc3f2'; g.font = FONT(600, 28, "'JetBrains Mono', monospace"); g.fillText('F1-08 · RTR PART II · PRACTICE SESSION', 70, 80);
+  g.fillStyle = '#f2f4f8'; g.font = FONT(600, 44); g.fillText('Q 14 / 40', 70, 170);
+  g.fillStyle = '#ffc531'; g.font = FONT(700, 44, "'JetBrains Mono', monospace"); g.fillText('18:42', w - 230, 170);
+  g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(70, 210, w - 140, 250);
+  g.fillStyle = '#f2f4f8'; g.font = FONT(500, 38); g.fillText('Which phrase is used to request a repeat of a message?', 100, 280, w - 200);
+  ['A  Say again', 'B  Repeat', 'C  Confirm', 'D  Read back'].forEach((t, i) => { g.fillStyle = i === 0 ? '#00a2e5' : 'rgba(242,244,248,0.75)'; g.font = FONT(600, 32); g.fillText(t, 100 + (i % 2) * 560, 350 + Math.floor(i / 2) * 60); });
+  for (let i = 0; i < 20; i++) { g.fillStyle = i < 13 ? '#2b9fd0' : i === 13 ? '#ffc531' : 'rgba(255,255,255,0.15)'; g.fillRect(70 + i * 70, 500, 54, 40); }
+  g.fillStyle = 'rgba(242,244,248,0.6)'; g.font = FONT(500, 26); g.fillText('A practice simulation for learning: not an official DGCA examination portal.', 70, h - 40, w - 140);
+}
+
 export async function buildAcademy({ renderer: r }) {
   renderer = r;
   if (getKTX2()) gltfLoader.setKTX2Loader(getKTX2());   // (models whose textures are KTX2)
@@ -3369,6 +4216,7 @@ export async function buildAcademy({ renderer: r }) {
   const baked = await loadBakedLobby();
   tm('bake');
   if (SCHOOL_NEW) { if (baked) finishInterior(); buildWallArt(); }
+  buildWelcomeCentre(); buildUpperFloors();   // (the campus's ground-floor stands, second and third floors: after the bake, lit live)
   // ?bake=lobby: hand the static interior and its lights to tools/bake_receiver.py (then tools/bake_lobby.py in Blender)
   if (BAKE_MODE === 'lobby') { try { console.info('bake export:', await exportLobbyForBake(), 'parts sent'); } catch (e) { console.warn('bake export failed', e); } }
   dressScene();
@@ -3382,7 +4230,7 @@ export async function buildAcademy({ renderer: r }) {
     LOBBY,
     entrance: doorLeaves,          // the sliding front doors (userData.closedX)
     exit: AIRSIDE.backLeaves,      // the sliding doors at the end of door C's corridor
-    lift: LIFT_RIG, LIFT, updateLift,   // the lift (main.js tweens LIFT_RIG.state and calls updateLift each frame)
+    lift: LIFT_RIG, LIFT, updateLift, FLOORS, STOREY, UF, doorSpots: DOOR_SPOTS,   // the lift (main.js tweens LIFT_RIG.state and calls updateLift each frame)
     screens: SCREEN_AT,                 // where each room's screen is (main.js dives into them)
     clockHands: () => clockHands,
     tick(now, inRoom) { activeRoom = inRoom; tickScreens(now); hero.tick(); },

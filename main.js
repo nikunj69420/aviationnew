@@ -9,7 +9,8 @@ import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometr
 import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { createPainter, signBoard } from './markings.js';
-import { buildAcademy } from './academy.js';
+import { buildAcademy, FLOORS as CAMPUS_FLOORS } from './academy.js';
+import { ROOMS as CAMPUS, FLOORS_INFO, roomById, roomPageHTML, CONTACT } from './campus.js';
 import { createTerrain, terrainGUI, TERRAIN_CONFIG, WIND } from './terrain.js';
 import { buildCity as buildCityBlocks, boxImpostor } from './city.js';
 import { initPages, embeddedFontCSS } from './pages.js';
@@ -1091,6 +1092,7 @@ function load3D() {
 /** the school on its own: built where it stands, its window view on (cullOutside: nothing else is drawn from inside) */
 async function buildSchool() {
   const a = await buildAcademy({ renderer });
+  WIN_BOX.y = a.STOREY * a.FLOORS + 0.8;
   a.group.position.set(L.acad.x, 0.05, L.acad.z); // a step up off the ground plane, so its floors never fight it
   scene.add(a.group);
   LANDMARKS.push(a.group);
@@ -4082,6 +4084,68 @@ const ROOMS = {
   D: { lift: true, walk: [[6.4, 6.02, -12.6], [3.2, 6.02, -12.3], [0.4, 6.02, -12.6], [-1.3, 6.02, -12.6], [-2.6, 6.02, -12.2]], view: [-4.4, 6.05, -10.4], door: 'D' },
   S: { lift: true, walk: [[6.4, 6.02, -12.6], [4.7, 6.02, -12.2], [3.5, 6.02, -11.2], [3.5, 6.02, -10.1]], view: [6.4, 6.02, -7.3], door: 'S' },
 };
+/* The campus's other rooms (campus.js): a plan made from where academy.js put each one's door (doorSpots): up in the
+   lift to its floor, along the corridor to the door; the furnished rooms (fit) you walk into; then the room's page
+   fades in where the door was. Ground-floor rooms are stands and signs in the lobby, a few steps away. */
+const LIFT_KEYS = ['G', 'F', '2', '3'];
+const DIRECT = { G03: 1, G04: 1, G05: 1, G06: 1, G07: 1 };
+const WALK_IN = {   // the furnished rooms: where you walk to inside, and what you look at
+  F207: { in: [[-1.2, 0, -8.3], [-1.0, 0, -7.7]], look: [-4.6, 2.1, -3.7] },
+  F208: { in: [[-12.4, 0, -8.3], [-12.7, 0, -7.9]], look: [-10.0, 2.1, -3.7] },
+  ATC: { in: [[-3.0, 0, -13.0], [-3.5, 0, -15.8]], look: [-4.0, 0.9, -24] },
+  F209: { in: [[3.0, 0, -8.3], [3.7, 0, -7.7]], look: [5.6, 1.6, -5.0] },
+  F206: { in: [[8.6, 0, -8.3], [8.1, 0, -7.8]], look: [10.2, 1.0, -3.4] },
+  F201: { in: [[-11.2, 0, -12.6], [-11.0, 0, -13.5]], look: [-13.6, 1.7, -16.6] },
+  F203: { in: [[-7.0, 0, -12.6], [-6.9, 0, -13.4]], look: [-6.9, 1.5, -22.6] },
+  F204: { in: [[-2.6, 0, -12.6], [-1.4, 0, -13.7]], look: [1.6, 1.1, -19.6] },
+  F301: { in: [[-11.2, 0, -8.3], [-10.4, 0, -7.7]], look: [-13.6, 1.7, -4.8] },
+  F304: { in: [[-6.6, 0, -8.3], [-6.2, 0, -7.9]], look: [-4.3, 1.7, -4.6] },
+  F306: { in: [[-2.0, 0, -8.3], [-1.0, 0, -7.7]], look: [-2.0, 1.0, -2.6] },
+  HGR: { in: [[5.0, 0, -8.3], [4.8, 0, -7.5]], look: [7.0, 1.5, -4.8] },
+};
+function campusPlan(id) {
+  const r = roomById(id);
+  if (!r || !academy) return null;
+  const spots = academy.doorSpots ?? {};
+  const sp = spots[id] ?? (r.floor === '1' ? spots.F1X : null);
+  if (!sp) return null;
+  const k = sp.floor, y = (academy.STOREY ?? 4.4) * k + 1.62;
+  if (k === 0) {
+    if (/^G0[345]$/.test(id)) {
+      const d = [Math.sin(Math.PI / 2 - 0.35), Math.cos(Math.PI / 2 - 0.35)];
+      return { floor: 0, walk: [[-2.6, y, sp.z + 1.2]], view: [sp.x + d[0] * 1.9, y, sp.z + d[1] * 1.9], look: [sp.x, 1.2, sp.z] };
+    }
+    if (id === 'G06') return { floor: 0, walk: [[1.6, y, -3.4]], view: [2.4, y, -3.6], look: [5.6, 2.0, -6.6] };
+    return { floor: 0, walk: [[0.4, y, -4.6]], view: [0, y, -5.6], look: [0, 1.0, -7.3] };   // G07: the counter
+  }
+  if (k === 1) {
+    // the Learning Centre: across the hall to its door, along the corridor behind, into the room
+    const lc = spots.F1X, plan = { floor: 1, walk: [[6.4, y, -12.6], [3.2, y, -12.6], [0.6, y, -13.3]], view: [lc.x, y, -13.5], look: [lc.x, y - 0.25, lc.z], door: 'F1X' };
+    if (sp === lc) return { ...plan, flush: true };
+    const inside = [[lc.x, -15.2], [lc.x + 0.4, -15.7]];
+    if (sp.x - 0.9 > lc.x + 0.8) inside.push([sp.x - 0.9, -15.7]);
+    inside.push([sp.x, -16.2], [sp.x, -17.6], [sp.x, -18.2]);
+    const LOOK = { F103: [0.55, 1.5, -22.6], F108: [4.25, 1.5, -22.6], F109: [7.95, 1.5, -22.6], F112: [10.6, 1.3, -22.6] };
+    const [lx, ly, lz] = LOOK[id] ?? [sp.x, 1.5, -22.6];
+    return { ...plan, inside: inside.map(([x, z]) => [x, y, z]), insideLook: [lx, y - 1.62 + ly, lz], door2: id, door2At: inside.findIndex((q) => q[1] === -16.2) };
+  }
+  // 2F, 3F: out of the lift lobby into the corridor, along to the door; stand back from it a little
+  const vz = sp.side > 0 ? -9.95 : -10.85, walk = [[7.0, y, -12.6], [6.7, y, -11.3]];
+  if (Math.abs(sp.x - 6.7) > 1.6) walk.push([6.7 + Math.sign(sp.x - 6.7) * 1.1, y, -10.4]);
+  const plan = { floor: k, walk, view: [sp.x, y, vz], look: [sp.x, y - 0.2, sp.z], door: id, flush: !WALK_IN[id] };
+  if (WALK_IN[id]) { plan.inside = WALK_IN[id].in.map(([x, , z]) => [x, y, z]); const [lx, ly, lz] = WALK_IN[id].look; plan.insideLook = [lx, y - 1.62 + ly, lz]; }
+  return plan;
+}
+const isRoomId = (id) => !!ROOMS[id] || id === 'C' || !!roomById(id);
+/** the room's page section: hand-written in index.html, or made here from campus.js */
+function ensurePage(id) {
+  if (pageEl.querySelector(`[data-page="${id}"]`)) return;
+  const r = roomById(id); if (!r) return;
+  const sec = Object.assign(document.createElement('section'), { hidden: true });
+  sec.dataset.page = id; sec.className = 'rp-campus'; sec.innerHTML = roomPageHTML(r);
+  const foot = pageEl.querySelector('.rp-foot');
+  if (foot) foot.before(sec); else pageEl.append(sec);
+}
 const COURSES = {
   C: { via: [[2.9, 1.62, -6.4], [3.0, 1.62, -10.6], [0.9, 1.62, -12.4], [0, 1.62, -13.4], [0, 1.62, -14.3], [0, 1.64, -18.5], [0, 1.66, -22.6], [0, 1.8, -27], [2, 4, -36], [14, 16, -52]],
     pos: [40, 34, -66], look: [-10, 0, -150], doorLook: [0, 1.7, -40], dur: 11 },
@@ -4100,7 +4164,9 @@ const CARDS = {
       { label: 'Control tower', pos: [L.tower.x - 6, 55, L.tower.z - 8], look: [-300, 0, L.rwy.z] },
       { label: 'Cargo terminal', pos: [620, 40, -220], look: [470, 5, -20] },
       { label: 'Hangars', pos: [-190, 30, -220], look: [-283, 8, -70] },
-    ] },
+    ],
+    // ride along with an aircraft: the camera follows it (followCam)
+    rides: [{ label: 'Trainer circuit', follow: 'trainer' }, { label: 'Airliner departure', follow: 'departure' }] },
 };
 // hover labels airside: [x, y, z, name, what it is]
 const PLACES = () => [
@@ -4134,7 +4200,7 @@ function startVisit(id) {
   mode = 'moving'; activeRoom = id;
   setHover(null); lenis.stop(); html.classList.add('in-room');
 }
-function endVisit() { if (screenFaces[activeRoom]) screenFaces[activeRoom].visible = false; mode = 'walk'; roomTl = null; activeRoom = null; html.classList.remove('in-room'); if (!ARRIVED) lenis.start(); }
+function endVisit() { showSkip(false); if (screenFaces[activeRoom]) screenFaces[activeRoom].visible = false; mode = 'walk'; roomTl = null; activeRoom = null; html.classList.remove('in-room'); if (!ARRIVED) lenis.start(); }
 
 async function enterRoom(id) {
   if (mode !== 'walk') return;
@@ -4143,18 +4209,32 @@ async function enterRoom(id) {
   if (!academy) return;
   if (id === 'C' && LITE && !OUTSIDE_WARMED) return filmRoom('C', warmOutside());
   if (id === 'C') return enterAirside();
-  if (!ROOMS[id]) return;
+  if (!ROOMS[id]) return enterCampus(id);
   startVisit(id);
   try { await dressScreen(id); } catch (e) { console.warn('screen snapshot', e); }   // (the room's own screen stays if it fails)
   roomTl = buildVisit(id);
   roomTl.timeScale(REDUCED ? 8 : 1).play();   // (with reduced motion, the walk is over in moments)
+  showSkip(true);
 }
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** a campus room: its page straight away where there's no 3D to walk in (a phone with the visits filmed), else the walk */
+let directPage = false;
+function enterCampus(id) {
+  if (!roomById(id)) return;
+  ensurePage(id);
+  const plan = academy && CAMPUS_FLOORS > 2 ? campusPlan(id) : null;
+  if (!plan) { startVisit(id); mode = 'room'; directPage = true; openPage(id, { fade: true }); return; }
+  startVisit(id);
+  roomTl = buildVisit(id, plan);
+  roomTl.timeScale(REDUCED ? 8 : 1).play();
+  showSkip(true);
+}
 
 /** One room visit as a timeline: every step is a pure function of its own progress, so it reverses exactly. */
-function buildVisit(id) {
-  const r = ROOMS[id], LS = academy.lift.state, sc = academy.screens[id];
-  const tl = gsap.timeline({ paused: true, onComplete: () => { mode = 'room'; openPage(id); }, onReverseComplete: endVisit });
+function buildVisit(id, plan = null) {
+  const r = plan ?? ROOMS[id], LS = academy.lift.state, sc = plan ? null : academy.screens[id];
+  const floor = plan ? plan.floor : r.lift ? 1 : 0, key = LIFT_KEYS[floor];
+  const tl = gsap.timeline({ paused: true, onComplete: () => { mode = 'room'; openPage(id, { fade: !!plan }); }, onReverseComplete: endVisit });
   let t = 0, lastLook = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(5).add(camera.position);
   const seg = (dur, update, ease = 'sine.inOut', at = t) => { const st = { u: 0 }; tl.to(st, { u: 1, duration: dur, ease, onUpdate: () => update(st.u) }, at); return at; };
   // walk a smooth path, looking a few metres ahead, settling on endLook as it arrives
@@ -4179,7 +4259,8 @@ function buildVisit(id) {
   };
   const P = toWorld, start = camera.position.clone();
   let w;
-  if (r.lift) {
+  const roomLook = plan ? P(plan.inside ? plan.insideLook : plan.look) : toWorld(sc.c);
+  if (floor > 0) {
     const L0 = P([6.8, 1.62, -12.6]), car = P([academy.LIFT.x + 0.05, 1.62, -12.6]), doorsG = P([8.6, 1.5, -12.6]);
     walk([start, ...LIFT_IN.map(P)], doorsG);
     // the call button lights as you arrive; a beat later the doors part (quick off the mark, cushioned at the end)
@@ -4196,7 +4277,7 @@ function buildVisit(id) {
     // the ride, as a lift moves: a jerk-limited start (smootherstep), a steady climb, a gentle stop that settles a
     // few millimetres onto the floor level; a faint hum in the camera while it moves; partway up you glance at the
     // floor display beside the doors (G, then 1, the arrow blinking), then back to the doors
-    { const c0 = car.clone(), look0 = lastLook.clone(), ff = academy.LIFT.ff, D = 5.2;
+    { const c0 = car.clone(), look0 = lastLook.clone(), ff = (academy.STOREY ?? academy.LIFT.ff) * floor, D = 5.2 + 2.4 * (floor - 1);
       const disp = P([academy.LIFT.x - academy.LIFT.w / 2 + 0.1, 1.5, -12.6 + academy.LIFT.door / 2 + 0.14]);
       const ease5 = (x) => x * x * x * (x * (x * 6 - 15) + 10);
       seg(D, (u) => {
@@ -4209,13 +4290,31 @@ function buildVisit(id) {
       }, 'none'); t += D;
       lastLook = look0.clone().setY(look0.y + ff); }
     t += 0.45;   // (arrived: a beat before the doors open)
-    tl.to(LS, { openF: 1, duration: 1.5, ease: 'power2.out' }, t); t += 1.0;
-    w = walk([P([academy.LIFT.x + 0.05, 6.02, -12.6]), ...r.walk.map(P), P(r.view)], toWorld(sc.c));
+    tl.to(LS, { ['open' + key]: 1, duration: 1.5, ease: 'power2.out' }, t); t += 1.0;
+    w = walk([P([academy.LIFT.x + 0.05, (academy.STOREY ?? academy.LIFT.ff) * floor + 1.62, -12.6]), ...r.walk.map(P), P(r.view)], plan ? P(plan.look) : roomLook);
   } else {
-    w = walk([start, ...r.walk.map(P), P(r.view)], toWorld(sc.c));
+    w = walk([start, ...r.walk.map(P), P(r.view)], plan ? P(plan.look) : roomLook);
+  }
+  if (plan) {
+    // a campus room: in through its door (the furnished ones), or a step up to it as its page comes up
+    if (plan.inside) {
+      tl.to(academy.DOORS[plan.door], { open: 1, duration: 1.3, ease: 'sine.inOut' }, t - 0.6); t += 0.4;
+      const pts = [P(plan.view), ...plan.inside.map(P)], w2 = walk(pts, roomLook);
+      if (plan.door2 && academy.DOORS[plan.door2]) {
+        // (when the walk is a little short of that door: its share of the path's length)
+        let to = 0, all = 0; for (let i = 1; i < pts.length; i++) { const d = pts[i].distanceTo(pts[i - 1]); all += d; if (i <= plan.door2At + 1) to += d; }
+        tl.to(academy.DOORS[plan.door2], { open: 1, duration: 1.2, ease: 'sine.inOut' }, w2.at + w2.dur * Math.max(0, to / all - 0.18));
+      }
+      { const p0 = P(plan.inside.at(-1)), look0 = roomLook.clone();
+        seg(1.4, (u) => { roomCam.pos.copy(p0).lerp(look0, 0.06 * u); roomCam.look.copy(look0); }, 'power1.in', t); t += 1.4; }
+    } else {
+      const p0 = P(plan.view), look0 = P(plan.look);
+      seg(1.2, (u) => { roomCam.pos.copy(p0).lerp(look0, 0.35 * u); roomCam.look.copy(look0); }, 'power1.in', t); t += 1.2;
+    }
+    return tl;
   }
   // the room's door swings open as you reach it
-  if (academy.DOORS[r.door]) tl.to(academy.DOORS[r.door], { open: 1, duration: 1.3, ease: 'sine.inOut' }, w.at + w.dur * (r.lift ? 0.3 : 0.4));
+  if (academy.DOORS[r.door]) tl.to(academy.DOORS[r.door], { open: 1, duration: 1.3, ease: 'sine.inOut' }, w.at + w.dur * (floor ? 0.3 : 0.4));
   // into the screen, to exactly the pose the screen's picture of the page was laid out for (diveEnd)
   { const { center, end } = diveEnd(id), from = P(r.view), look0 = lastLook.clone();
     seg(2.4, (u) => {
@@ -4230,6 +4329,7 @@ function buildVisit(id) {
 //      window's size, laid out on the screen exactly where the window will sit when the camera arrives (diveEnd).
 //      So when the camera reaches the screen, the page takes the place of an identical picture of itself.
 const SLUG = { A: 'founder', B: 'team', D: 'dgca-classes', S: 'self-study', C: 'airside' };
+for (const r of CAMPUS) SLUG[r.id] ??= (r.code + '-' + r.name).toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 let diving = false;
 /** where the dive ends: close enough that the screen overfills the window */
 function diveEnd(id) {
@@ -4293,6 +4393,7 @@ async function dressScreen(id) {
   face.material.map?.dispose(); face.material.map = tex; face.material.needsUpdate = true; face.visible = true;
 }
 function openPage(id, { fade = false } = {}) {
+  ensurePage(id); if (!CLIP_VISIT) showSkip(false);
   for (const sec of pageEl.querySelectorAll('[data-page]')) sec.hidden = sec.dataset.page !== id;
   pageEl.hidden = false; pageEl.scrollTop = 0;
   // (from a clip: its last frame shows the page laid out for another window's size, larger than life, so it can't line up
@@ -4320,6 +4421,7 @@ pageEl.addEventListener('click', (e) => { if (e.target.closest('[data-page-back]
 
 function leaveRoom() {
   if (CLIP_VISIT && mode === 'room') return leaveClip();
+  if (directPage && mode === 'room') { directPage = false; closePage(); endVisit(); return; }
   if (!roomTl || mode !== 'room') return;
   backBtn.hidden = true;
   hideCard(); hideTip();
@@ -4328,12 +4430,13 @@ function leaveRoom() {
     closePage();                       // the screen behind it shows the same picture: nothing jumps
     mode = 'moving';
     roomTl.timeScale(REDUCED ? 8 : 1.35).reverse();
+    showSkip(true);
     return;
   }
   // airside: if a viewpoint or a ride moved the camera, fly back to where the path ended, then retrace it
   const c = COURSES.C, endPos = toWorld(c.pos), endLook = toWorld(c.look);
   mode = 'moving';
-  const back = () => roomTl.timeScale(1.4).reverse();
+  const back = () => { roomTl.timeScale(1.4).reverse(); showSkip(true); };
   if (roomCam.pos.distanceTo(endPos) < 1) return back();
   flyTo(endPos, endLook, back);
 }
@@ -4358,14 +4461,24 @@ function showSkip(on) {
   if (!skipBtn) {
     skipBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'clip-skip glass', hidden: true, innerHTML: 'Skip <span aria-hidden="true">&rsaquo;</span>' });
     skipBtn.setAttribute('aria-label', 'Skip the walk');
-    skipBtn.addEventListener('click', () => { CLIPS.skip(); showSkip(false); });
+    skipBtn.addEventListener('click', skipWalk);
     document.body.append(skipBtn);
   }
   clearTimeout(skipBtn._t);
   if (on) skipBtn._t = setTimeout(() => { skipBtn.hidden = false; requestAnimationFrame(() => skipBtn.classList.add('is-on')); }, 1200);   // (once the walk is under way)
   else { skipBtn.classList.remove('is-on'); skipBtn.hidden = true; }
 }
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && skipBtn && !skipBtn.hidden) { CLIPS.skip(); showSkip(false); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && skipBtn && !skipBtn.hidden) { e.stopImmediatePropagation(); skipWalk(); } });   // (not also out of the room it lands in)
+/** Skip: a filmed visit to its end; a live walk (in, or back out) straight to where it ends, its last step run */
+function skipWalk() {
+  showSkip(false);
+  if (CLIP_VISIT) return CLIPS.skip();
+  const tl = roomTl;
+  if (!tl || mode !== 'moving') return;
+  if (!tl.reversed()) return void tl.progress(1);
+  tl.progress(0);
+  if (roomTl === tl && mode === 'moving') tl.eventCallback('onReverseComplete')?.();   // (in case the jump didn't fire it)
+}
 async function clipVisit(id) {
   startVisit(id); CLIP_VISIT = id;   // (the camera held where it is, under the clip as it fades in)
   showSkip(true);
@@ -4436,6 +4549,7 @@ function enterAirside() {
   roomTl = gsap.timeline({ onComplete: () => { mode = 'room'; backBtn.hidden = false; showCard('C'); history.replaceState(null, '', '#airside'); },
     onReverseComplete: () => { history.replaceState(null, '', location.pathname + location.search); endVisit(); } });
   if (REDUCED) roomTl.timeScale(8);
+  showSkip(true);
   roomTl.to(academy.DOORS.C, { open: 1, duration: 1.6, ease: 'sine.inOut' }, 3.2)
     .to(st, { t: 1, duration: c.dur, ease: 'sine.inOut', onUpdate: apply }, 0);
 }
@@ -4446,6 +4560,7 @@ const field = (k) => card.querySelector(`[data-f="${k}"]`);
 let follow = null;
 function showCard(id, { still = false } = {}) {
   const c = CARDS[id];
+  if (!CLIP_VISIT) showSkip(false);
   field('eyebrow').textContent = c.eyebrow; field('title').textContent = c.title; field('lede').textContent = c.lede;
   field('points').replaceChildren(...c.points.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   const btns = (list, onPick) => list.map((v, i) => {
@@ -4554,7 +4669,43 @@ function setHover(id) {
 }
 // ---------------------------------------------------------------- door chooser and Explore menu (as on the Ground School site)
 const doorsNav = document.getElementById('doors'), exploreNav = document.getElementById('explore'), exploreToggle = document.getElementById('exploreToggle');
-doorsNav.addEventListener('click', (e) => { const b = e.target.closest('[data-room]'); if (b) enterRoom(b.dataset.room); });
+doorsNav.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-floor]'); if (f) return showFloor(f.dataset.floor);
+  const b = e.target.closest('[data-room]'); if (b) enterRoom(b.dataset.room);
+});
+/* The campus directory (CAMPUS_FLOORS > 2): reception's chooser becomes the building's directory, a tab per floor and
+   a button per room (its code, its name, what it is); the Explore menu lists the floors. */
+const escH = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+if (CAMPUS_FLOORS > 2) {
+  const floors = FLOORS_INFO.slice(0, CAMPUS_FLOORS);
+  const roomBtn = (r) => `<button type="button" data-room="${escH(r.id)}"><span class="doors__tag${r.floor !== 'G' ? ' doors__tag--up' : ''}">${escH(r.code)}</span><span class="doors__body"><strong>${escH(r.name)}</strong><span>${escH(r.sub ?? r.group ?? ({ A: 'Capt. Choudhary Sourabh, his story', B: 'Who we are and how we work', C: 'Out onto the airfield' }[r.id] ?? r.info.split(/[,.]/)[0]))}${r.status === 'planned' ? ' · coming soon' : ''}</span></span></button>`;
+  doorsNav.classList.add('doors--campus');
+  doorsNav.innerHTML = `<p class="doors__title">Reception · where would you like to go?</p>
+    <div class="doors__tabs" role="tablist" aria-label="Floors">${floors.map((f, i) => `<button type="button" role="tab" data-floor="${f.key}" aria-selected="${i === 0}"><b>${f.short}</b><span>${escH(f.division)}</span></button>`).join('')}</div>
+    ${floors.map((f, i) => `<div class="doors__floor" role="tabpanel" data-floor-panel="${f.key}"${i ? ' hidden' : ''}><p class="doors__purpose">${escH(f.label)} · ${escH(f.purpose)}</p><div class="doors__rooms">${CAMPUS.filter((r) => r.floor === f.key).map(roomBtn).join('')}</div></div>`).join('')}`;
+  const list = document.getElementById('exploreList');
+  list.querySelectorAll('[data-go]:not([data-go="overview"]):not([data-go="school"]):not([data-go="lobby"])').forEach((b) => b.remove());
+  list.insertAdjacentHTML('beforeend', floors.map((f) => `<button type="button" data-go="floor-${f.key}"><span class="explore__tag">${f.short}</span>${escH(f.division)}</button>`).join(''));
+}
+function showFloor(key) {
+  for (const t of doorsNav.querySelectorAll('[data-floor]')) t.setAttribute('aria-selected', String(t.dataset.floor === key));
+  for (const p of doorsNav.querySelectorAll('[data-floor-panel]')) p.hidden = p.dataset.floorPanel !== key;
+}
+// Enquire (on every room's page): the Help & Support Centre's page, the room already chosen in its form
+pageEl.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-enquire]'); if (!b) return;
+  openPage('G07');
+  const sel = pageEl.querySelector('[data-page="G07"] select[name="service"]');
+  if (sel) { sel.value = b.dataset.enquire; sel.closest('form')?.querySelector('input[name="name"]')?.focus({ preventScroll: true }); }
+  sel?.closest('form')?.scrollIntoView({ block: 'center' });
+});
+pageEl.addEventListener('submit', (e) => {
+  const f = e.target.closest('[data-enquiry-form]'); if (!f) return;
+  e.preventDefault();
+  if (!CONTACT.email) return;
+  const d = new FormData(f), body = `${d.get('message') || ''}\n\n${d.get('name')}\n${d.get('contact')}`;
+  location.href = `mailto:${CONTACT.email}?subject=${encodeURIComponent('Enquiry: ' + d.get('service'))}&body=${encodeURIComponent(body)}`;
+});
 // (a finger down on a room's button: its clip starts loading in full, the moment before the click; on a phone only the
 // first bytes of each were loaded ahead, clips.js warm)
 addEventListener('pointerdown', (e) => { const b = e.target.closest?.('[data-room], [data-go]'); const id = b?.dataset.room || b?.dataset.go; if (id && CLIPS && (id !== 'C' || NO3D)) CLIPS.warm(id); }, { passive: true, capture: true });
@@ -4572,7 +4723,8 @@ function goTo(where) {
   const name = { overview: 'overview', school: 'academy-street', lobby: 'reception' }[where] ?? 'reception';
   const max = document.documentElement.scrollHeight - innerHeight;
   if (FILM_LIVE) flyIn(); else if (!ARRIVED) lenis.scrollTo(max * shots.indexOf(name) / (shots.length - 1), { duration: 2.2 });
-  if (/^[ABCDS]$/.test(where)) { const wait = () => (smoothP > 0.995 ? enterRoom(where) : setTimeout(wait, 150)); setTimeout(wait, 400); }
+  if (where.startsWith('floor-')) { const wait = () => (smoothP > 0.995 ? showFloor(where.slice(6)) : setTimeout(wait, 150)); setTimeout(wait, 400); return; }
+  if (isRoomId(where)) { const wait = () => (smoothP > 0.995 ? enterRoom(where) : setTimeout(wait, 150)); setTimeout(wait, 400); }
 }
 document.addEventListener('click', (e) => { const g = e.target.closest('[data-go]'); if (g) goTo(g.dataset.go); });
 
@@ -4679,7 +4831,7 @@ function detailCull() {
 // (A big instanced set that runs past the school, the trees of the whole town, is drawn indoors as a copy of only its
 // near instances.)
 const INSIDE = 1;
-const WIN_BOX = { x: 13.8, z0: 0.3, z1: -22.9, y: 9.6 };              // the building in its own space (academy.js FF)
+const WIN_BOX = { x: 13.8, z0: 0.3, z1: -22.9, y: 9.6 };              // (y: raised to the campus's top floor once the school is built)              // the building in its own space (academy.js FF)
 const WIN_SPOTS = { g: [0, 1.7, -3], f: [0, 6.0, -6] };                // where each floor's view is photographed from
 const NEAR = 90;                                                       // (m from the building's middle)
 // (the front, where the glass is, the sharpest; behind, only door C looks out; straight down is the school's own floor)
