@@ -11,7 +11,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { heroFinish } from './hero.js';
 import { capTextures } from './gpu.js';
 import { BitmapTextureLoader, getKTX2 } from './bitmaps.js';
-import { ROOMS as CAMPUS_ROOMS, FLOORS_INFO, partByCode } from './campus.js';
+import { ROOMS as CAMPUS_ROOMS, FLOORS_INFO, partByCode, CAREER_AREAS, SPONSOR_WAYS, PARTNERS } from './campus.js';
 
 let scene = null;     // the building's group (every helper's default parent)
 let renderer = null;
@@ -670,8 +670,8 @@ function buildExterior() {
   //  at y 4.4, the blocks' tops and the storey's underside, are never seen from outside, but they cut across the
   //  shaft and would sweep through the car as it rides, so they go: BoxGeometry face 2 is +y, face 3 is -y)
   const dropFace = (m, f) => { const g = m.geometry, ix = [...g.index.array]; ix.splice(f * 6, 6); g.setIndex(ix); g.clearGroups(); g.addGroup(0, ix.length, 0); };
-  dropFace(clad(6, 4.4, 23, -11, 2.2, -11.5), 2);
-  dropFace(clad(6, 4.4, 23, 11, 2.2, -11.5), 2);
+  // (and the blocks' inner faces, on the lobby's side walls: they'd stand across the doors of the rooms in the wings)
+  for (const side of [-1, 1]) { const m = clad(6, 4.4, 23, side * 11, 2.2, -11.5); dropFace(m, 2); if (FLOORS > 2) dropFace(m, side < 0 ? 0 : 1); }
   // back wall, with the opening (x -0.8..0.8, up to 3 m) for the airside exit
   clad(7.2, 4.4, 0.8, -4.4, 2.2, -22.6);
   clad(7.2, 4.4, 0.8, 4.4, 2.2, -22.6);
@@ -1246,12 +1246,8 @@ function buildLounge() {
 }
 
 /** Oak bookshelf against a side wall at wallX; dir = +1 faces +x, -1 faces -x. */
-function bookshelf(wallX, bz, dir, { bw = 2.6, bh = 2.1, bd = 0.36, shelves = 5 } = {}) {
-  if (PROPS.sand_bookcase) {
-    // Sand3D's low bookcase (its shelves face +x in the file), the bay's width, against the wall
-    const d = PROPS.sand_bookcase.size.x * bw / PROPS.sand_bookcase.size.z;
-    return prop('sand_bookcase', wallX + dir * (d / 2 + 0.03), 0, bz, dir > 0 ? 0 : Math.PI, { z: bw });
-  }
+function bookshelf(wallX, bz, dir, { bw = 2.6, bh = 2.1, bd = 0.36, shelves = 5, tall = false, show = [] } = {}) {
+  if (SCHOOL_NEW) return wallCase(wallX, bz, bw, tall ? 2.1 : 0.95, tall ? 6 : 2, dir > 0 ? '+x' : '-x', { seed: Math.round(Math.abs(wallX * 3 + bz * 7)), show });
   if (FURN.bookshelf) {
     // real bookshelves side by side along the wall, shelves facing the room
     const size = FURN.bookshelfSize, n = Math.max(1, Math.round(bw / size.z));
@@ -1287,8 +1283,9 @@ function buildSideWalls() {
   const nz = -10.1;
   box(0.05, 1.42, 2.56, M.woodDark, x1 - 0.03, 1.6, nz);
   panel(2.44, 1.3, M.cork, x1 - 0.058, 1.6, nz, '-x');
-  bookshelf(x0, -11.2, 1);
-  plant(-7.3, -13.3, { height: 1.2, spread: 0.4, leaves: 60, light: true });
+  bookshelf(x0, -11.2, 1, { tall: true, show: [{ shelf: 3, at: 0.6, w: 0.34, put: (...a) => showGlobe()(...a) }, { shelf: 4, at: -0.7, w: 0.42, put: (...a) => showCessna(0.32)(...a) }] });
+  const corner = plant(-7.3, -13.3, { height: 1.2, spread: 0.4, leaves: 60, light: true });
+  if (FLOORS > 2) corner.removeFromParent();   // (the Careers room's door is there now: groundWings. Made all the same: the bake's parts are matched by what's drawn, in this order)
   // water point by the shelf
   rbox(0.32, 1.05, 0.32, 0.03, M.deskWhite, -7.6, 0.525, -9.35);
   cyl(0.13, 0.13, 0.36, new THREE.MeshPhysicalMaterial({ color: 0x9ec7e0, transparent: true, opacity: 0.45, roughness: 0.05 }), -7.6, 1.23, -9.35, scene, 24, { cast: false });
@@ -1975,7 +1972,7 @@ function buildRooms() {
   // the founder's shelf by the desk: the batches' trophies on it, a globe on the meeting table, a lamp in the corner
   const shelf = prop('sand_shelving', -7.8, 0, z1 + 2.3, Math.PI / 2, { y: 1.8 });
   if (shelf) for (const [k, dz] of [[0, -0.28], [1, 0.02], [2, 0.3]]) prop('sand_trophy', -7.78, topOf(shelf, -7.78, z1 + 2.3 + dz, 1.8), z1 + 2.3 + dz, Math.PI / 2 + k * 0.2, { y: 0.26 - k * 0.03 });
-  prop('sand_globe', -2.0, 0.757, z0 - 1.3, 0.6, { y: 0.34 });
+  deskGlobe(-2.0, 0.757, z0 - 1.3, 0.6, 0.34);
   prop('sand_floor_lamp', -7.45, 0, z0 - 0.75, 0, { y: 1.6 });
   plant(-7.45, z1 + 0.6, { height: 1.7, spread: 0.5, leaves: 85, light: true });
   plant(-1.35, z1 + 0.6, { height: 1.3, spread: 0.45, leaves: 60 });
@@ -2692,11 +2689,13 @@ async function loadFurniture() {
    back to the code-built pieces. */
 const PROPS = {};
 const PROP_NAMES = ['prop_exec_desk', 'prop_exec_chair', 'prop_lounge_chair', 'prop_task_chair', 'prop_class_desk', 'prop_laptop', 'prop_headset',
-  'sand_monitor', 'sand_keyboard', 'sand_sofa', 'sand_board', 'sand_bookcase',
+  'sand_monitor', 'sand_keyboard', 'sand_sofa', 'sand_board',
   // (added 3 Dec, Sand3D too: a coaching centre's fittings: waiting-room beam seats, a water dispenser, a coat stand,
   // floor lamps, a shelf of trophies and a globe, potted plants, a photocopier)
-  'sand_waiting_seats', 'sand_water_cooler', 'sand_coatstand', 'sand_floor_lamp', 'sand_shelving', 'sand_trophy', 'sand_globe',
-  'sand_snake_plant', 'sand_copier', 'car_scooter'];
+  'sand_waiting_seats', 'sand_water_cooler', 'sand_coatstand', 'sand_floor_lamp', 'sand_shelving', 'sand_trophy',
+  'sand_snake_plant', 'sand_copier', 'car_scooter',
+  // (the display models: the airfield's 737, simplified, painted in the academy's colours (displayJet); its Cessna)
+  'display_737', 'c180'];
 // The furniture is Sand3D's (Sandflow, CC BY 4.0; models/CREDITS.md): each prop's file, and the turn that makes it
 // face +z as the old props did (the classroom desk's seat, the study desk's user side, the monitor's screen were
 // sideways in their files)
@@ -2817,6 +2816,7 @@ function blobMat() {
 }
 // where each room's probe stands (building space, about head height and clear of the furniture): [floor, x, y, z]
 const PROBES = [[0, 0, 2.2, -6.5], [0, 5.0, 2.2, -10.5], [0, -4.4, 2.2, -18.2], [0, 4.4, 2.2, -18.2],
+  ...(FLOORS > 2 ? [[0, -10.9, 2.2, -9.5], [0, 10.9, 2.2, -5.0]] : []),   // (the wings: Careers, Sponsors & Partners)
   [1, -7.5, LIFT.ff + 2.2, -11], [1, 7.2, LIFT.ff + 2.2, -5.5], [1, 3.3, LIFT.ff + 2.2, -12.6]];
 /** photograph each room (world: the scene the school stands in; roots: the interior's parts, shown for the shots) and
  *  light its furniture with it; one probe a frame (yieldFrame) */
@@ -2912,6 +2912,8 @@ function buildAviationTouches() {
   plane.rotation.order = 'YZX';
   plane.rotation.set(0, Math.PI * 0.75, 0.1); // banked toward the walkway, gently climbing
   plinth.add(plane);
+  // (its rod, up to the belly: live, over the baked one, whose top is cut away with the old plane)
+  if (SCHOOL_NEW) { const rod = new THREE.Group(); cyl(0.011, 0.011, 0.43, M.metal, 0, 1.18, 0, rod, 16); plinth.add(asProp(rod)); }
 }
 /* ---------- Merge static meshes by material (hundreds of draw calls -> a few dozen) ---------- */
 /** The lobby's static interior: every mesh wholly inside the interior volume that isn't glass, additive, custom-shaded,
@@ -3060,6 +3062,66 @@ function dropTriangles(geo, mw, test) {
   for (const [name, a] of Object.entries(g.attributes)) { const arr = new a.array.constructor(keep.length * 3 * a.itemSize); keep.forEach((t, i) => { for (let k = 0; k < 3 * a.itemSize; k++) arr[i * 3 * a.itemSize + k] = a.array[t * a.itemSize + k]; }); out.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize, a.normalized)); }
   return out;
 }
+/** a copy of a geometry with everything inside some boxes (world space, through mw) cut away, clean at the edges: the
+ *  triangles that cross a box are split along its faces, their UVs and all carried over. boxes: [x0, x1, y0, y1, z0, z1]
+ *  each. The geometry itself, untouched, where nothing is inside */
+function carve(geo, mw, boxes) {
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const bb = geo.boundingBox.clone().applyMatrix4(mw), near = boxes.filter(([x0, x1, y0, y1, z0, z1]) => bb.max.x > x0 && bb.min.x < x1 && bb.max.y > y0 && bb.min.y < y1 && bb.max.z > z0 && bb.min.z < z1);
+  if (!near.length) return geo;
+  const g0 = floatGeometry(geo.clone()), g = g0.index ? g0.toNonIndexed() : g0, names = Object.keys(g.attributes), v = new THREE.Vector3();
+  // a corner: its world position, and every attribute's numbers in a row
+  const corner = (i) => { v.fromBufferAttribute(g.attributes.position, i).applyMatrix4(mw); const d = []; for (const n of names) { const a = g.attributes[n]; for (let k = 0; k < a.itemSize; k++) d.push(a.array[i * a.itemSize + k]); } return { w: [v.x, v.y, v.z], d }; };
+  const mix = (a, b, t) => ({ w: a.w.map((q, i) => q + (b.w[i] - q) * t), d: a.d.map((q, i) => q + (b.d[i] - q) * t) });
+  // a polygon split by the plane w[ax] = at: [the part on side s, the rest]
+  const split = (poly, ax, at, s) => {
+    const on = [], off = [];
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length], da = (a.w[ax] - at) * s, db = (b.w[ax] - at) * s;
+      (da >= 0 ? on : off).push(a);
+      if ((da >= 0) !== (db >= 0)) { const m = mix(a, b, da / (da - db)); on.push(m); off.push(m); }
+    });
+    return [on.length > 2 ? on : null, off.length > 2 ? off : null];
+  };
+  const out = [];
+  for (let t = 0; t < g.attributes.position.count; t += 3) {
+    let polys = [[corner(t), corner(t + 1), corner(t + 2)]];
+    for (const b of near) {
+      const next = [];
+      for (const poly of polys) {
+        const lo = [0, 1, 2].map((k) => Math.min(...poly.map((c) => c.w[k]))), hi = [0, 1, 2].map((k) => Math.max(...poly.map((c) => c.w[k])));
+        if (hi[0] <= b[0] || lo[0] >= b[1] || hi[1] <= b[2] || lo[1] >= b[3] || hi[2] <= b[4] || lo[2] >= b[5]) { next.push(poly); continue; }
+        let inside = poly;   // (what's left inside after each of the box's six faces takes off what lies beyond it)
+        for (let k = 0; k < 6 && inside; k++) { const [on, off] = split(inside, k >> 1, b[k], k % 2 ? -1 : 1); if (off) next.push(off); inside = on; }
+      }
+      polys = next;
+    }
+    for (const poly of polys) for (let i = 1; i < poly.length - 1; i++) out.push(poly[0], poly[i], poly[i + 1]);
+  }
+  const res = new THREE.BufferGeometry(); let at = 0;
+  for (const n of names) {
+    const k = g.attributes[n].itemSize, arr = new Float32Array(out.length * k);
+    out.forEach((c, i) => { for (let j = 0; j < k; j++) arr[i * k + j] = c.d[at + j]; });
+    res.setAttribute(n, new THREE.BufferAttribute(arr, k)); at += k;
+  }
+  return res;
+}
+/* The rooms in the ground floor's two wings (groundWings), either side of the lobby: Careers to the left (its door in
+   the lobby's back corner), Sponsors & Partners to the right (its door between the seats and the lounge). The lobby was
+   baked before they were there, so its side walls are cut open for the doors here, and the plant that stood where the
+   Careers door is goes. */
+const WINGS = { wall: 8.17, G08: { x: -8, z: -13.2 }, G09: { x: 8, z: -4.95 } };
+const WING_CUTS = FLOORS > 2 ? [
+  ...[WINGS.G08, WINGS.G09].map(({ x, z }) => [x - 0.12, x + 0.12, 0.008, DOOR_H, z - DOOR_W / 2, z + DOOR_W / 2]),
+  [-7.955, -6.5, 0.02, 1.6, -13.95, -12.62],
+] : [];
+// baked before there were better ones, and cut out of the bake: the lobby's model airliner, the library's two bookcases
+const LIB_CUTS = [...(SCHOOL_NEW ? [[2.55, 3.65, 1.3, 1.95, -5.3, -4.1]] : []),
+  ...(FLOORS > 2 ? [[10.1, 12.5, STOREY + 0.012, STOREY + 2.2, FF.back + 0.012, FF.back + 0.42], [FF.x1 - 0.42, FF.x1 - 0.012, STOREY + 0.012, STOREY + 2.2, -21.03, -17.37]] : [])];
+/** the live lobby cut the same way (where there's no bake, and for the next one) */
+function cutWingDoors() {
+  if (WING_CUTS.length) for (const o of lobbyStaticMeshes()) o.geometry = carve(o.geometry, o.matrixWorld, WING_CUTS.slice(0, 2));
+}
 // the bake matches the interior it was made from: after the floor plan changed (founder's office, team office, lift,
 // first floor) it is stale until tools/bake_lobby.py runs again, and the live interior shows instead
 const LOBBY_BAKE_CURRENT = true;
@@ -3094,6 +3156,7 @@ async function loadBakedLobby() {
       lightMap: lm, lightMapIntensity: LOBBY_LM_MAX * 0.88, // a touch under the bake: the pale floor tiles otherwise read blown out
     })).get(key);
     let geo = n.geometry;
+    if (WING_CUTS.length || LIB_CUTS.length) geo = carve(geo, n.matrixWorld, [...WING_CUTS, ...LIB_CUTS]);
     if (key === matSig(M.poster)) geo = dropTriangles(geo, n.matrixWorld, (x, y, z) => z < ROOM.z0 - 0.2); // the rooms' old runway print: Room B's wall is the mentor's board now
     const mesh = new THREE.Mesh(geo, mat);
     mesh.userData.src = src;   // (the live material it stands for: finishInterior)
@@ -3112,7 +3175,178 @@ async function loadBakedLobby() {
   return true;
 }
 
+/** a display model of a 737 in the academy's colours: 0.95 long, nose +x, its fuselage's axis at the origin. One mesh,
+ *  one material: the model's sides are laid flat onto a painted livery (each side its own, so the name reads both
+ *  ways), everything else (wings, engines, glass) takes its own colour from a strip of swatches */
+let JET = null;
+function displayJet() {
+  if (!JET) {
+    const root = PROPS.display_737.obj, geos = [], cols = [], LEN = 39.5;
+    root.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(root), sz = bb.getSize(new THREE.Vector3()), k = LEN / Math.max(sz.x, sz.z);
+    // to the livery's frame: metres, nose +x, wheels on the ground
+    const fr = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeRotationY(sz.z > sz.x ? Math.PI / 2 : 0)).multiply(new THREE.Matrix4().makeTranslation(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2));
+    const PAINTED = { 'Material.080': 1, 'Cylinder.013__0': 1 };
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const n = o.material.name.replace('display_737:', ''), g0 = floatGeometry(o.geometry.clone()).applyMatrix4(new THREE.Matrix4().multiplyMatrices(fr, o.matrixWorld));
+      if (!g0.attributes.normal) g0.computeVertexNormals();
+      for (const a of Object.keys(g0.attributes)) if (a !== 'position' && a !== 'normal') g0.deleteAttribute(a);
+      const g = g0.index ? g0.toNonIndexed() : g0, P = g.attributes.position, uv = new Float32Array(P.count * 2);
+      const css = n === 'Material.014' ? '#111c44' : PAINTED[n] ? '#eef0f2' : '#' + o.material.color.getHexString();
+      let c = cols.indexOf(css); if (c < 0) { c = cols.length; cols.push(css); }
+      for (let i = 0; i < P.count; i += 3) {
+        const z = (P.getZ(i) + P.getZ(i + 1) + P.getZ(i + 2)) / 3, body = PAINTED[n] && [0, 1, 2].every((q) => Math.abs(P.getZ(i + q)) < 2.06);
+        for (let q = i; q < i + 3; q++) {
+          if (body) { const x = P.getX(q) / LEN; uv[q * 2] = 0.5 + (z >= 0 ? x : -x); uv[q * 2 + 1] = 1 - ((z >= 0 ? 0 : 700) + 690 - P.getY(q) * 51.8) / 1536; }
+          else { uv[q * 2] = ((c % 32) + 0.5) / 32; uv[q * 2 + 1] = 1 - (1416 + 48 * Math.floor(c / 32)) / 1536; }
+        }
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); geos.push(g);
+    });
+    const tex = canvasTex(2048, 1536, (g) => {
+      for (const side of [0, 1]) {
+        const X = (x) => 1024 + (side ? -x : x) * 51.8, Y = (y) => side * 700 + 690 - y * 51.8;
+        const poly = (pts, f) => { g.fillStyle = f; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.fill(); };
+        poly([[-20, -0.2], [20, -0.2], [20, 13.3], [-20, 13.3]], '#f1f3f5');
+        poly([[-20, -0.2], [16.8, -0.2], [15.5, 2.05], [-20, 2.05]], '#111c44');
+        poly([[-20, 2.05], [15.5, 2.05], [14.6, 2.38], [-20, 2.38]], '#00a2e5');
+        poly([[-3.2, 2.38], [-20, 7.5], [-20, 2.38]], '#00a2e5'); poly([[-4.6, 2.38], [-20, 7.0], [-20, 2.38]], '#111c44');   // the sweep up to the fin
+        poly([[-9, 5.62], [-20, 5.62], [-20, 13.3], [-9, 13.3]], '#111c44');                                                  // the fin
+        poly([[-13.5, 5.62], [-15.0, 5.62], [-19.6, 13.3], [-18.1, 13.3]], '#00a2e5');
+        poly([[-15.4, 5.62], [-15.8, 5.62], [-20.4, 13.3], [-20.0, 13.3]], '#4cc3f2');
+        g.fillStyle = '#111c44'; g.font = FONT(800, 44); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('AviationSpot360', X(7.3), Y(4.78));
+      }
+      cols.forEach((c, i) => { g.fillStyle = c; g.fillRect((i % 32) * 64, 1400 + 48 * Math.floor(i / 32), 64, 48); });
+    }, { k: LITE ? 1 : 2 });
+    const geo = mergeGeometries(geos); geo.translate(0, -3.65, 0); geo.scale(0.95 / LEN, 0.95 / LEN, 0.95 / LEN);
+    JET = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.38, metalness: 0.05, envMapIntensity: 0.6 }));
+    JET.castShadow = JET.receiveShadow = true;
+  }
+  return asProp(JET.clone());
+}
+/** a model made here, kept as the props are: out of the bake, lit by its room's probe */
+function asProp(o) { const g = new THREE.Group(); g.add(o); g.userData.dynamic = true; PROP_INST.push(g); return g; }
+/** a desk globe: the continents (roughly drawn), a graticule, a brass meridian on a dark wood foot; h tall */
+let EARTH = null;
+function deskGlobe(x, y, z, yaw, h = 0.34, parent = scene) {
+  EARTH ??= new THREE.MeshStandardMaterial({ roughness: 0.45, map: canvasTex(2048, 1024, (g, w, hh) => {
+    const P = (lon, lat) => [(lon + 180) / 360 * w, (90 - lat) / 180 * hh];
+    const sea = g.createLinearGradient(0, 0, 0, hh); sea.addColorStop(0, '#9cc4dc'); sea.addColorStop(0.5, '#3f86b5'); sea.addColorStop(1, '#8fb9d3'); g.fillStyle = sea; g.fillRect(0, 0, w, hh);
+    const LAND = [
+      [-168,66,-162,70,-156,71,-141,70,-128,70,-115,68,-108,68,-95,69,-94,72,-85,69,-82,67,-87,64,-94,60,-92,57,-82,55,-80,51,-78,53,-77,57,-78,62,-73,62,-69,59,-64,60,-61,56,-56,52,-60,50,-66,50,-65,48,-61,46,-66,44,-70,43,-70,41,-74,40,-76,36,-76,35,-81,31,-80,26,-82,27,-84,30,-89,30,-94,29,-97,27,-97,22,-94,18,-91,19,-90,21,-87,21,-88,16,-83,15,-83,10,-79,9,-77,8,-81,8,-85,10,-88,13,-94,16,-100,17,-105,20,-106,23,-112,29,-115,31,-110,24,-113,27,-117,32,-121,35,-124,40,-124,46,-123,49,-128,51,-133,56,-140,60,-148,60,-152,59,-158,56,-164,55,-158,58,-162,59,-165,61,-161,64,-166,64],
+      [-77,8,-72,12,-68,11,-62,10,-57,6,-51,4,-50,0,-44,-2,-39,-3,-35,-6,-35,-9,-39,-13,-39,-18,-41,-22,-48,-26,-49,-29,-53,-33,-57,-36,-58,-38,-62,-39,-65,-42,-66,-46,-69,-50,-68,-53,-71,-54,-75,-51,-74,-45,-73,-38,-71,-31,-70,-20,-76,-14,-81,-6,-80,-2,-78,2],
+      [-6,36,-1,35,10,37,11,34,20,31,25,32,32,31,35,27,39,18,43,12,51,12,48,5,42,-1,39,-6,41,-15,35,-20,35,-24,32,-28,27,-34,19,-35,17,-29,12,-18,13,-11,9,-1,9,4,4,6,-4,5,-8,4,-13,9,-17,15,-16,21,-13,27,-9,32],
+      [-9,37,-9,43,-2,43,-1,46,-5,48,2,51,8,54,8,57,11,56,11,54,20,55,24,58,29,60,22,60,25,65,22,66,17,61,18,59,14,55,11,59,6,58,5,62,14,68,25,71,40,67,44,66,44,68,60,69,68,73,80,73,100,77,113,74,130,71,150,72,170,70,180,69,180,65,170,60,163,58,162,55,157,51,156,57,163,61,155,59,143,59,135,55,141,53,140,48,135,43,130,42,129,37,126,35,125,39,121,40,118,38,122,37,119,35,122,31,120,26,114,22,108,21,106,18,109,13,107,10,104,9,101,13,99,10,103,5,104,1,100,6,98,12,97,17,94,16,92,21,89,22,87,21,82,16,80,13,78,8,76,11,73,17,72,21,69,22,67,25,61,25,57,26,51,28,48,30,50,27,51,25,54,24,56,26,60,22,57,18,52,16,45,13,43,15,39,21,35,28,34,31,36,36,31,36,27,37,26,40,30,41,41,41,38,45,35,46,31,46,28,42,24,41,23,37,20,40,19,42,13,45,18,40,16,38,12,42,9,44,3,43,0,40,-2,37,-5,36],
+      [114,-22,114,-34,118,-35,124,-33,131,-31,135,-34,138,-35,141,-38,147,-39,150,-37,153,-31,153,-26,146,-19,143,-11,141,-17,136,-15,136,-12,131,-11,126,-14,122,-18],
+      [-45,60,-54,66,-55,70,-68,76,-60,82,-32,83,-18,79,-20,72,-25,69,-38,65], [-5,50,1,51,0,54,-3,59,-6,57,-3,54], [-10,52,-6,52,-6,55,-9,54], [-24,64,-14,65,-16,67,-23,66],
+      [131,31,135,34,140,35,142,40,145,44,141,45,140,40,136,37,131,34], [44,-25,47,-25,50,-16,49,-12,44,-17], [80,6,82,7,80,10], [95,5,98,4,106,-6,102,-4], [105,-6,115,-8,114,-9,106,-7], [109,1,117,7,119,5,116,-4,110,-3],
+      [120,1,125,1,121,-1,122,-5,120,-5], [131,-1,141,-3,147,-6,150,-10,143,-9,138,-8,133,-4], [120,18,122,18,126,7,122,7,120,14], [173,-35,178,-38,172,-41], [172,-41,174,-42,168,-47,167,-45], [-85,22,-75,20,-80,23], [-180,-78,-120,-74,-60,-74,-57,-63,-62,-72,-20,-74,30,-69,90,-66,160,-70,180,-78,180,-90,-180,-90],
+    ];
+    const TINT = ['#c9b37a', '#a9b878', '#d8bd7d', '#c3bd84', '#d2a56c', '#eef1f2'];
+    LAND.forEach((a, i) => { g.beginPath(); for (let k = 0; k < a.length; k += 2) { const [px, py] = P(a[k], a[k + 1]); if (k) g.lineTo(px, py); else g.moveTo(px, py); } g.closePath(); g.fillStyle = i === LAND.length - 1 ? '#eef1f2' : TINT[i] ?? '#b9b67c'; g.fill(); g.lineJoin = 'round'; g.strokeStyle = 'rgba(70,60,40,0.65)'; g.lineWidth = 3; g.stroke(); });
+    g.strokeStyle = 'rgba(255,255,255,0.28)'; g.lineWidth = 1.5;
+    for (let q = -180; q <= 180; q += 15) { g.beginPath(); g.moveTo(...P(q, 90)); g.lineTo(...P(q, -90)); g.stroke(); }
+    for (let q = -75; q <= 75; q += 15) { g.beginPath(); g.moveTo(...P(-180, q)); g.lineTo(...P(180, q)); g.stroke(); }
+    g.strokeStyle = 'rgba(200,60,50,0.7)'; g.lineWidth = 3; g.beginPath(); g.moveTo(...P(-180, 0)); g.lineTo(...P(180, 0)); g.stroke();
+  }) });
+  const g = new THREE.Group(), R = h * 0.36, cy = h * 0.6, brass = new THREE.MeshStandardMaterial({ color: 0xb8924a, roughness: 0.35, metalness: 0.85 });
+  const tilt = new THREE.Group(); tilt.position.y = cy; tilt.rotation.z = -0.41; g.add(tilt);
+  mesh(new THREE.SphereGeometry(R, 48, 32), EARTH, 0, 0, 0, tilt).rotation.y = -1.4;   // (India to the front)
+  mesh(new THREE.TorusGeometry(R * 1.07, h * 0.011, 10, 48, Math.PI), brass, 0, 0, 0, tilt).rotation.z = -Math.PI / 2;
+  for (const s of [-1, 1]) cyl(h * 0.018, h * 0.018, h * 0.05, brass, 0, s * R * 1.05, 0, tilt, 12);
+  cyl(h * 0.022, h * 0.03, h * 0.17, brass, 0, h * 0.135, 0, g, 16);
+  cyl(h * 0.17, h * 0.21, h * 0.055, M.woodDark, 0, h * 0.0275, 0, g, 40);
+  const o = asProp(g); o.position.set(x, y, z); o.rotation.y = yaw; parent.add(o); return o;
+}
+/** an oak bookcase w wide, h high, n shelves, full of aviation books: every book its own height, thickness, colour and
+ *  titled spine, some leaning, some lying in a pile. Built facing +z, its back at the origin. The books are one mesh.
+ *  show: things to stand among them, { shelf, at (x), w (room to leave), put(parent, x, y, z) } */
+let SPINES = null;
+const TITLES = ['AIR NAVIGATION', 'METEOROLOGY', 'AIR REGULATIONS', 'TECHNICAL GENERAL', 'RADIO AIDS', 'RTR (A)', 'PRINCIPLES OF FLIGHT', 'FLIGHT PLANNING', 'INSTRUMENTS', 'HUMAN PERFORMANCE', 'MASS & BALANCE', 'PERFORMANCE', 'AIRFRAMES', 'PISTON ENGINES', 'GAS TURBINES', 'CPL WORKBOOK', 'ATPL WORKBOOK', 'QUESTION BANK', 'IFR PROCEDURES', 'VFR COMMUNICATIONS', 'LOGBOOK', 'CHARTS', 'CLOUD ATLAS', 'AIRLINE INTERVIEWS'];
+function bookCase(w, h, n, { seed = 1, show = [] } = {}) {
+  const R = mulberry32(seed * 7919 + 13), D = 0.32, g = new THREE.Group();
+  SPINES ??= new THREE.MeshStandardMaterial({ roughness: 0.62, map: canvasTex(2048, 1024, (c) => {
+    const COL = ['#16244f', '#7a2a2c', '#25503f', '#c9b88f', '#30333c', '#0e6f97', '#8a5a24', '#e6e1d3', '#4b3a5c', '#a43d2b', '#3e5f86', '#5e6b3b'], r2 = mulberry32(5);
+    for (let i = 0; i < 64; i++) {
+      const x = (i % 32) * 64, y = Math.floor(i / 32) * 512, base = COL[(i * 5 + (i >> 4)) % COL.length], pale = base === '#c9b88f' || base === '#e6e1d3', ink = pale ? '#1a2340' : i % 3 ? '#f0e6c8' : '#e2b95a';
+      if (i === 63) { c.fillStyle = '#ece4d0'; c.fillRect(x, y, 64, 512); c.fillStyle = 'rgba(120,100,70,0.25)'; for (let k = 0; k < 64; k += 3) c.fillRect(x + k, y, 1, 512); continue; }   // (the pages)
+      c.fillStyle = base; c.fillRect(x, y, 64, 512);
+      const sh = c.createLinearGradient(x, 0, x + 64, 0); sh.addColorStop(0, 'rgba(0,0,0,0.35)'); sh.addColorStop(0.3, 'rgba(255,255,255,0.14)'); sh.addColorStop(1, 'rgba(0,0,0,0.35)'); c.fillStyle = sh; c.fillRect(x, y + 8, 64, 504);
+      c.fillStyle = ink; const st = i % 4;
+      if (st === 0) { for (const q of [46, 56, 440, 450]) c.fillRect(x + 4, y + q, 56, 3); } else if (st === 1) { c.fillRect(x, y + 400, 64, 44); } else if (st === 2) { c.fillRect(x + 6, y + 40, 52, 2); c.fillRect(x + 6, y + 470, 52, 2); }
+      c.save(); c.translate(x + 33, y + (st === 1 ? 210 : 248)); c.rotate(Math.PI / 2); c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.font = r2() > 0.45 ? FONT(700, 34) : FONT(600, 36, DISPLAY); c.fillText(TITLES[i % TITLES.length], 0, 0, 340); c.restore();
+      if (st === 1) { c.fillStyle = base; c.font = FONT(800, 22); c.textAlign = 'center'; c.fillText('360', x + 32, y + 430); }
+    }
+  }) });
+  SPINES.emissiveMap = SPINES.map; SPINES.emissive.setScalar(0.16);   // (the titles still read on a shelf in the shade)
+  // the case
+  const bw = 0.036;
+  box(w - 0.02, h - 0.06, 0.012, M.woodDark, 0, h / 2 + 0.02, 0.008, g);
+  for (const s of [-1, 1]) box(bw, h, D, M.wood, s * (w / 2 - bw / 2), h / 2, D / 2, g);
+  box(w + 0.03, 0.036, D + 0.025, M.wood, 0, h + 0.002, D / 2 + 0.008, g);
+  box(w - 2 * bw, 0.07, 0.02, M.woodDark, 0, 0.035, D - 0.04, g);
+  const y0 = 0.07, step = (h - y0) / n, bays = Math.max(1, Math.round(w / 1.15)), bay = (w - 2 * bw) / bays;
+  for (let i = 0; i < n; i++) box(w - 2 * bw, 0.026, D - 0.02, M.wood, 0, y0 + i * step + 0.013, D / 2 - 0.004, g);
+  for (let b = 1; b < bays; b++) box(0.024, h - y0 - 0.02, D - 0.02, M.wood, -w / 2 + bw + b * bay, y0 + (h - y0) / 2, D / 2 - 0.004, g);
+  // the books: [pos, normal, uv] quads, all in one
+  const P = [], N = [], U = [], v = new THREE.Vector3(), nn = new THREE.Vector3(), mt = new THREE.Matrix4();
+  const cell = (i, a, b) => [((i % 32) + 0.04 + a * 0.92) / 32, 1 - (Math.floor(i / 32) + 0.01 + (1 - b) * 0.98) / 2];
+  const book = (id, t, bh, d, m) => {   // (its spine at +z; the origin at its foot, middle of its thickness, back at z 0)
+    const x = t / 2, F = [[[-x, 0, d], [x, 0, d], [x, bh, d], [-x, bh, d], [0, 0, 1], id, 0], [[x, 0, d], [x, 0, 0], [x, bh, 0], [x, bh, d], [1, 0, 0], id, 1], [[-x, 0, 0], [-x, 0, d], [-x, bh, d], [-x, bh, 0], [-1, 0, 0], id, 1], [[-x, bh, d], [x, bh, d], [x, bh, 0], [-x, bh, 0], [0, 1, 0], 63, 0]];
+    for (const [a, b, c, e, nr, cl, flat] of F) {
+      const q = [a, b, c, e], uv = flat ? [cell(cl, 0.1, 0.03), cell(cl, 0.12, 0.03), cell(cl, 0.12, 0.05), cell(cl, 0.1, 0.05)] : [cell(cl, 0, 0), cell(cl, 1, 0), cell(cl, 1, 1), cell(cl, 0, 1)];
+      nn.set(...nr).transformDirection(m);
+      for (const i of [0, 1, 2, 0, 2, 3]) { v.set(...q[i]).applyMatrix4(m); P.push(v.x, v.y, v.z); N.push(nn.x, nn.y, nn.z); U.push(...uv[i]); }
+    }
+  };
+  for (let i = 0; i < n; i++) for (let b = 0; b < bays; b++) {
+    const sy = y0 + i * step + 0.026, xa = -w / 2 + bw + b * bay + 0.018, xb = xa + bay - 0.036, room = step - 0.05;
+    let x = xa; const end = xb - (R() < 0.45 ? 0.12 + R() * 0.2 : 0.01);
+    const keep = show.filter((q) => q.shelf === i).map((q) => [q.at - q.w / 2, q.at + q.w / 2]);
+    let set = 0, id = 0, sh = 0;
+    while (x < end - 0.02) {
+      const hit = keep.find(([a, z2]) => x + 0.05 > a && x < z2); if (hit) { x = hit[1]; set = 0; continue; }
+      if (R() < 0.035 && x + 0.27 < end && !keep.some(([a]) => a > x && a < x + 0.28)) {   // a pile lying flat, the spines out
+        let yy = sy; for (let q = 0; q < 3 + R() * 2; q++) { const t = 0.024 + R() * 0.022; if (yy + t > sy + room) break; mt.makeRotationZ(Math.PI / 2).setPosition(x + 0.245 + R() * 0.01, yy + t / 2, 0.05); book((R() * 63) | 0, t, 0.225, 0.2, mt); yy += t; }
+        x += 0.262; continue;
+      }
+      if (set <= 0) { set = R() < 0.25 ? 3 + ((R() * 4) | 0) : 1; id = (R() * 63) | 0; sh = Math.min(room, room * (0.68 + R() * 0.3), 0.33); }   // (a set: the same book in a row)
+      set--;
+      const t = 0.022 + (id % 7) * 0.0045, d = 0.2 + (id % 5) * 0.012, lean = x + 0.12 > end && R() < 0.7 ? 0.14 : 0;
+      if (x + t > xb) break;
+      mt.makeRotationZ(lean).setPosition(x + t / 2 + (lean ? sh * 0.14 : 0), sy, 0.045 + (id % 3) * 0.004); if (x + t + (lean ? sh * 0.15 : 0) < xb) book(id, t, sh, d, mt);
+      x += t + 0.0012 + (lean ? 0.004 : 0);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  mesh(geo, SPINES, 0, 0, 0, g);
+  const blob = new THREE.Mesh(BLOB_GEO, blobMat()); blob.scale.set(w * 1.12, 1, D * 2.1); blob.position.set(0, 0.012, D * 0.62); blob.renderOrder = 1; blob.userData.blob = true; g.add(blob);
+  const o = asProp(g);
+  for (const q of show) q.put(o, q.at, y0 + q.shelf * step + 0.027, D / 2 + 0.02);
+  return o;
+}
+/** the same, stood against a wall: (wx, wz) the wall's line and the case's middle along it */
+function wallCase(wx, wz, w, h, n, facing, opts) {
+  const [nx, nz] = FACE_N[facing], c = bookCase(w, h, n, opts);
+  c.position.set(wx + nx * 0.012, 0, wz + nz * 0.012); c.rotation.y = Math.atan2(nx, nz); scene.add(c); return c;
+}
+const showTrophy = (h = 0.24) => (p, x, y, z) => prop('sand_trophy', x, y, z, 0.3, { y: h }, p);
+const showGlobe = (h = 0.27) => (p, x, y, z) => deskGlobe(x, y, z, 0.2, h, p);
+const showCessna = (l = 0.3, yaw = 0.7) => (p, x, y, z) => prop('c180', x, y, z, yaw, { x: l }, p);
+/** the first-floor library's two cases (baked as plain blocks: cut out of the bake, LIB_CUTS), and the Learning Centre's */
+function betterLibrary() {
+  const outer = scene, g = new THREE.Group(); g.name = 'library-cases'; g.userData.dynamic = true; g.position.y = STOREY; outer.add(g); scene = g;
+  try {
+    wallCase(11.3, FF.back, 2.3, 2.12, 6, '+z', { seed: 4, show: [{ shelf: 4, at: -0.75, w: 0.34, put: showGlobe() }] });
+    wallCase(FF.x1, -19.2, 3.6, 2.12, 6, '-x', { seed: 9, show: [{ shelf: 3, at: 0.55, w: 0.4, put: showCessna() }, { shelf: 4, at: -1.2, w: 0.3, put: showTrophy() }] });
+  } finally { scene = outer; }
+}
+
 function airliner({ tail = M.paintNavy, stripe: stripeMat = M.paintCyan, gear = false, lights = false } = {}) {
+  if (PROPS.display_737 && !gear && !lights) return displayJet();
   const g = new THREE.Group();
   const L = 0.95, R = 0.05;
   const prof = [[0, 0], [0.012, 0.004], [0.028, 0.06], [0.045, 0.18], [R, 0.3], [R, 0.78], [0.046, 0.86], [0.034, 0.92], [0.018, 0.96], [0.006, 0.985], [0, 0.99]]
@@ -3454,12 +3688,7 @@ function buildWelcomeCentre() {
       cyl(0.006, 0.006, 0.2, M.metal, -0.15, 1.03, 0, v, 8);
       const pl = airliner(); pl.scale.setScalar(0.62); pl.position.set(-0.15, 1.16, 0); pl.rotation.set(0, 0.4, 0.06); v.add(pl);
       // two trophies and a plaque
-      const gold = new THREE.MeshStandardMaterial({ color: 0xd4a640, roughness: 0.3, metalness: 0.9 });
-      for (const [tx, k] of [[0.3, 1], [0.43, 0.8]]) {
-        cyl(0.045 * k, 0.06 * k, 0.05, M.woodDark, tx, 0.955, 0.12, v, 16);
-        cyl(0.012, 0.012, 0.12 * k, gold, tx, 1.04 * 1, 0.12, v, 8);
-        cyl(0.07 * k, 0.03 * k, 0.11 * k, gold, tx, 1.1 + 0.06 * k, 0.12, v, 20);
-      }
+      prop('sand_trophy', 0.33, 0.93, 0.1, 0.4, { y: 0.3 }, v); prop('sand_trophy', 0.43, 0.93, -0.12, -0.2, { y: 0.22 }, v);
       const plq = canvasTex(400, 120, (c, w, h) => { c.fillStyle = '#0e1840'; c.fillRect(0, 0, w, h); c.fillStyle = '#4cc3f2'; c.font = FONT(600, 26, "'JetBrains Mono', monospace"); c.fillText('G-03 · ABOUT US', 24, 48); c.fillStyle = '#f2f4f8'; c.font = FONT(500, 30); c.fillText('Cadets into airline cockpits', 24, 92, w - 48); });
       panel(0.5, 0.15, glow(plq, 0.4), 0, 0.62, 0.305, '+z', v, { cast: false, receive: false });
     }
@@ -3478,15 +3707,161 @@ function buildUpperFloors() {
     const outer = scene, g = new THREE.Group(); g.position.y = STOREY * k; g.name = `floor-${k}`; g.userData.dynamic = true; outer.add(g);
     scene = g;
     try { (k === 2 ? secondFloor : thirdFloor)(k); } finally { scene = outer; }
-    // (every wall, floor and ceiling shadows what's behind it, both faces: the sun stays out of the corridors)
-    g.traverse((o) => {
-      if (!o.isMesh) return;
-      const mats = [].concat(o.material);
-      if (mats.some((m) => m === M.glass || m.transparent)) { o.castShadow = false; return; }
-      o.castShadow = true; o.receiveShadow = true;
-      for (const m of mats) if (m.side === THREE.FrontSide && !m.userData.campusShadow) { m.shadowSide = THREE.DoubleSide; m.userData.campusShadow = true; }
-    });
+    solidShadows(g);
   }
+}
+/** every wall, floor and ceiling of a group shadows what's behind it, both faces: the sun stays out of the corridors */
+function solidShadows(g) {
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = [].concat(o.material);
+    if (mats.some((m) => m === M.glass || m.transparent)) { o.castShadow = false; return; }
+    o.castShadow = true; o.receiveShadow = true;
+    for (const m of mats) if (m.side === THREE.FrontSide && !m.userData.campusShadow) { m.shadowSide = THREE.DoubleSide; m.userData.campusShadow = true; }
+  });
+}
+/** the ground floor's two wings: G-08 Careers (left), G-09 Sponsors & Partners (right), each behind the lobby's side
+ *  wall, their windows the facade's. Lit live, like the upper floors */
+function groundWings() {
+  if (FLOORS < 3) return;
+  const outer = scene, g = new THREE.Group(); g.name = 'ground-wings'; g.userData.dynamic = true; outer.add(g);
+  scene = g;
+  try { careersRoom(wingShell('G-08', -1, -14.0)); sponsorsRoom(wingShell('G-09', 1, -9.4)); } finally { scene = outer; }
+  warmRoom(g);
+  solidShadows(g);
+}
+/** the lamps' light in a live-lit room, without a lamp: its plain surfaces (walls, ceiling, white furniture) give off
+ *  a little of their own colour, warmed, so the room sits with the baked lobby next to it, not in the sky's cold fill */
+const LAMP = new THREE.Color(0xffdfb4);
+function warmRoom(g, k = 0.2) {
+  const plain = [M.ceiling, M.deskWhite, M.featureWall, M.paper, M.potLight, M.paintNavy, M.paint], made = new Map();
+  g.traverse((o) => {
+    if (!o.isMesh || !plain.includes(o.material)) return;
+    for (let a = o; a && a !== g; a = a.parent) if (PROP_INST.includes(a)) return;   // (the models: their room's probe lights them)
+    if (!made.has(o.material)) { const c = o.material.clone(); c.emissive.copy(c.color).multiply(LAMP); c.emissiveIntensity = k; made.set(o.material, c); }
+    o.material = made.get(o.material);
+  });
+}
+/** a wall's paint in such a room: brightest at head height, falling off to the floor and the ceiling (wall shapes'
+ *  UVs are in metres) */
+function lampWall(color, h, k = 0.24) {
+  const t = canvasTex(8, 256, (c, w, hh) => { const gr = c.createLinearGradient(0, 0, 0, hh); gr.addColorStop(0, '#b9b9b9'); gr.addColorStop(0.3, '#ffffff'); gr.addColorStop(0.62, '#ececec'); gr.addColorStop(1, '#8a8a8a'); c.fillStyle = gr; c.fillRect(0, 0, w, hh); });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 1 / h);
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.92, side: THREE.DoubleSide, emissiveMap: t, emissiveIntensity: k });
+  m.emissive.set(color).multiply(LAMP);
+  return m;
+}
+/** a wing's room: floor, ceiling, lights, walls, the facade's two windows from inside, and its door off the lobby */
+function wingShell(code, side, back) {
+  const r = roomOf(code), door = WINGS[r.id], { h, x1, front } = FF, xw = WINGS.wall;
+  const xa = side < 0 ? -x1 : xw, xb = side < 0 ? -xw : x1, inward = side < 0 ? '+x' : '-x', outward = side < 0 ? '-x' : '+x';
+  const wall = lampWall(0xeee6d8, h);
+  const win = [9.6, 12.4].map((x) => [side * x - 1.1, side * x + 1.1, 0.6, 3.2]);
+  roomPlate(xa, xb, front, back, new THREE.MeshStandardMaterial(side < 0 ? { map: RT.carpet, roughness: 1 } : { map: RT.planks, roughness: 0.85 }), { lamp: 0.16 });
+  wallAlongX(xa, xb, front, h, '-z', win, wall);
+  wallAlongX(xa, xb, back, h, '+z', [], wall);
+  wallAlongZ(side * x1, front, back, h, inward, [], wall);
+  wallAlongZ(side * xw, front, back, h, outward, [[door.z - DOOR_W / 2, door.z + DOOR_W / 2, 0, DOOR_H]], wall);
+  // the window reveals, out to the glass
+  for (const [a, b] of win) {
+    const cx = (a + b) / 2, d = -front, z = front / 2;
+    box(b - a + 0.06, 0.04, d + 0.1, M.deskWhite, cx, 0.58, z - 0.05);
+    box(b - a + 0.06, 0.04, d, wall, cx, 3.22, z);
+    for (const x of [a - 0.02, b + 0.02]) box(0.04, 2.6, d, wall, x, 1.9, z);
+  }
+  // the doorway through the wall's thickness, and the door, hung on the lobby's side
+  const dx = side * (LOBBY.x1 + xw) / 2, t = xw - LOBBY.x1 + 0.03;
+  for (const s of [-1, 1]) box(t, DOOR_H, 0.03, M.frameBlack, dx, DOOR_H / 2, door.z + s * (DOOR_W / 2 + 0.013));
+  box(t, 0.03, DOOR_W + 0.05, M.frameBlack, dx, DOOR_H + 0.013, door.z);
+  box(t + 0.02, 0.012, DOOR_W, M.metalDark, dx, 0.006, door.z, scene, { cast: false });
+  roomDoor(r.id, r.name, side * (LOBBY.x1 - 0.012), door.z, inward, r.code);
+  DOOR_SPOTS[r.id] = { floor: 0, x: door.x, z: door.z, side: 0 };
+  // skirting: the long outside wall, the back, the lobby wall either side of the door
+  const sk = (za, zb, x) => box(0.015, 0.09, za - zb, M.skirting, x, 0.045, (za + zb) / 2);
+  sk(front, back, side * (x1 - 0.015));
+  sk(front, door.z + DOOR_W / 2 + 0.03, side * (xw + 0.015)); sk(door.z - DOOR_W / 2 - 0.03, back, side * (xw + 0.015));
+  box(xb - xa, 0.09, 0.015, M.skirting, (xa + xb) / 2, 0.045, back + 0.015);
+  return { r, xa, xb, front, back, h, wall };
+}
+const boardItems = (list) => list.map(([t, , short]) => [t, short]);
+/** G-08 Careers: the board of what we look for, a round table to talk at, how to apply; behind glass, by the windows,
+ *  the interview room */
+function careersRoom({ xa, xb, front, back, h, wall }) {
+  const eyebrow = 'G-08 · Careers', cx = (xa + xb) / 2, gz = -4.9;
+  wallScreen(4.4, 2.15, slideDraw(eyebrow, 'Where you could fit in', boardItems(CAREER_AREAS), { cols: 2 }), xa, 1.85, -8.9, '+x', { glow: 0.5 });
+  wallScreen(2.4, 1.35, slideDraw(eyebrow, 'How to join us', [['Tell us what you do', 'The form on this room’s page'], ['We read it', 'And see where it fits'], ['We talk', 'Here, or over a call']]), xb, 1.95, -8.4, '-x');
+  // a sofa under the screen, a round table with four chairs, shelves and a plant at the back, the kiosk by the door
+  { const s = sofa(2.2, { seats: 3 }); s.position.set(xb - 0.55, 0, -8.4); s.rotation.y = -Math.PI / 2; }
+  roundTable(-11.3, -8.4, 0.62, 4, { chairR: 1.12 });
+  for (const [dx, dz, a] of [[-0.18, 0.1, 0.3], [0.2, -0.14, -0.5]]) box(0.22, 0.012, 0.31, M.paper, -11.3 + dx, 0.767, -8.4 + dz).rotation.y = a;
+  wallCase(-11.2, back, 2.6, 2.12, 6, '+z', { seed: 3, show: [{ shelf: 4, at: 0.65, w: 0.42, put: showCessna(0.32) }, { shelf: 3, at: -0.7, w: 0.3, put: showTrophy() }] });
+  plant(xa + 0.5, back + 0.5, { height: 1.6, spread: 0.45, leaves: 80, light: true });
+  kiosk(xa + 0.55, -12.3, Math.PI / 2, kioskDraw('G-08 · CAREERS', 'Introduce yourself', ['Teach', 'Mentor', 'Create', 'Support students', 'Build with us']));
+  plant(xb - 0.5, -5.5, { height: 1.5, spread: 0.42, leaves: 70 });
+  // the interview room: a glass wall with an opening, its desk by the windows
+  const g0 = xa + 0.12, g1 = xb - 1.55, o0 = xb - 1.35, o1 = xb - 0.35;
+  wallAlongX(xa, xb, gz, h, '-z', [[g0, g1, 0.12, 2.7], [o0, o1, 0, 2.7]], wall);
+  wallAlongX(xa, xb, gz + 0.09, h, '+z', [[g0, g1, 0.12, 2.7], [o0, o1, 0, 2.7]], wall);
+  for (const [a, b, y0] of [[g0, g1, 0.12], [o0, o1, 0]]) {
+    for (const x of [a, b]) box(0.05, 2.7 - y0, 0.13, M.mullion, x, (2.7 + y0) / 2, gz + 0.045);
+    box(b - a + 0.05, 0.05, 0.13, M.mullion, (a + b) / 2, 2.7, gz + 0.045);
+  }
+  box(g1 - g0, 0.05, 0.13, M.mullion, (g0 + g1) / 2, 0.12, gz + 0.045);
+  for (const k of [1, 2]) box(0.04, 2.58, 0.06, M.mullion, g0 + (g1 - g0) * k / 3, 1.41, gz + 0.045);
+  panel(g1 - g0, 2.58, M.glass, (g0 + g1) / 2, 1.41, gz + 0.045, '-z', scene, { cast: false, receive: false });
+  const tag = canvasTex(900, 160, (c, w, hh) => { c.fillStyle = '#0e1840'; c.fillRect(0, 0, w, hh); c.fillStyle = '#4cc3f2'; c.fillRect(0, 0, 12, hh); c.fillStyle = '#f2f4f8'; c.font = FONT(600, 70); c.textBaseline = 'middle'; c.fillText('Interview room', 60, hh / 2 + 4); });
+  box(1.5, 0.3, 0.03, M.frameBlack, cx - 0.7, 3.2, gz - 0.02);
+  panel(1.46, 0.26, new THREE.MeshStandardMaterial({ map: tag, emissive: 0xffffff, emissiveMap: tag, emissiveIntensity: 0.35, roughness: 0.7 }), cx - 0.7, 3.2, gz - 0.04, '-z', scene, { cast: false, receive: false });
+  desk(-11.4, -2.5, 1.7, 0.8, Math.PI);
+  deskMonitor(-11.95, -2.6, 0.25);
+  box(0.22, 0.012, 0.31, M.paper, -11.1, 0.777, -2.5);
+  prop('sand_trophy', -12.05, 0.77, -2.95, 0.4, { y: 0.2 }); prop('prop_headset', -10.8, 0.77, -2.75, 0.5, { y: 0.17 });
+  chairAt(-11.4, -1.65, -11.4, -5);
+  chairAt(-11.9, -3.6, -11.6, -2); chairAt(-10.9, -3.6, -11.2, -2);
+  plant(xa + 0.5, front - 0.6, { height: 1.4, spread: 0.4, leaves: 70, light: true });
+}
+/** G-09 Sponsors & Partners: the wall of supporters (its frames free until there are names: PARTNERS in campus.js), a
+ *  corner to sit and talk by the windows, a table for a meeting, the ways to help */
+function sponsorsRoom({ xa, xb, front, back }) {
+  const eyebrow = 'G-09 · Sponsors & Partners', wz = -4.7, ww = 5.0;
+  // the wall: a navy panel, its heading, eight frames
+  box(0.05, 2.9, ww, M.featureWall, xb - 0.025, 1.65, wz);
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) box(0.05, 2.9, 0.045, M.wood, xb - 0.03, 1.65, wz + s * (ww / 2 + 0.06 + i * 0.1));
+  const head = canvasTex(2048, 300, (c, w, hh) => {
+    c.fillStyle = '#111c44'; c.fillRect(0, 0, w, hh);
+    c.fillStyle = '#4cc3f2'; c.font = FONT(600, 44, "'JetBrains Mono', monospace"); c.fillText('SPONSORS & PARTNERS', 20, 70);
+    c.fillStyle = '#f2f4f8'; c.font = FONT(500, 120, DISPLAY); c.fillText(PARTNERS.length ? 'The people behind our students' : 'Be the first name on this wall', 16, 210, w - 40);
+    c.fillStyle = '#00a2e5'; c.fillRect(20, 260, 150, 10);
+  });
+  const lit = (tex, k) => new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: k, roughness: 0.6 });
+  panel(4.5, 4.5 * 300 / 2048, lit(head, 0.5), xb - 0.056, 2.66, wz, '-x', scene, { cast: false, receive: false });
+  const free = canvasTex(512, 320, (c, w, hh) => {
+    c.fillStyle = '#f4f1ea'; c.fillRect(0, 0, w, hh);
+    c.strokeStyle = '#a9b4c6'; c.lineWidth = 4; c.setLineDash([16, 12]); c.strokeRect(28, 28, w - 56, hh - 56);
+    c.fillStyle = '#5d6b86'; c.font = FONT(500, 46, DISPLAY); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('Your name here', w / 2, hh / 2);
+  });
+  for (let i = 0; i < 8; i++) {
+    const p = PARTNERS[i], z = wz + 1.7 - (i % 4) * 1.133, y = i < 4 ? 1.82 : 1.02;
+    const tex = p ? canvasTex(512, 320, (c, w, hh) => { c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, hh); c.fillStyle = '#111c44'; c.font = FONT(700, 54); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(p.name, w / 2, hh / 2, w - 50); }) : free;
+    box(0.04, 0.68, 1.03, M.frameBlack, xb - 0.07, y, z);
+    panel(0.97, 0.62, lit(tex, 0.28), xb - 0.094, y, z, '-x', scene, { cast: false, receive: false });
+  }
+  // the ways to help, on the back wall over the meeting table
+  wallScreen(3.4, 1.72, slideDraw(eyebrow, 'Ways to support us', boardItems(SPONSOR_WAYS), { cols: 2 }), (xa + xb) / 2, 1.85, back, '+z');
+  roundTable(11.0, -7.35, 0.62, 4, { chairR: 1.12 });
+  box(0.3, 0.02, 0.22, M.paintNavy, 10.85, 0.77, -7.3).rotation.y = 0.3;
+  // by the windows: a sofa, an armchair, a coffee table on a rug; an airliner taking off from its plinth
+  const rug = panel(3.0, 2.3, M.rug, 10.6, 0.012, -2.0, 'up'); rug.receiveShadow = true;
+  { const s = sofa(2.2, { seats: 3, accent: true }); s.position.set(10.6, 0, -1.0); s.rotation.y = Math.PI; }
+  { const a = sofa(0.9, { seats: 1 }); a.position.set(9.0, 0, -2.6); a.rotation.y = 1.15; }
+  if (FURN.coffee_table) placeFurn('coffee_table', 10.6, 0, -2.3); else cyl(0.45, 0.45, 0.42, M.wood, 10.6, 0.21, -2.3, scene, 40);
+  rbox(0.62, 0.95, 0.62, 0.02, M.deskWhite, 12.85, 0.475, -1.15);
+  box(0.64, 0.03, 0.64, M.paintNavy, 12.85, 0.965, -1.15);
+  cyl(0.008, 0.008, 0.36, M.metal, 12.85, 1.16, -1.15, scene, 8);
+  { const pl = airliner(); pl.scale.setScalar(0.85); pl.position.set(12.85, 1.36, -1.15); pl.rotation.set(0, Math.PI * 0.8, 0.2); scene.add(pl); }
+  kiosk(xa + 0.5, -7.3, Math.PI / 2, kioskDraw('G-09 · SPONSORS', 'Come forward', ['Support a student', 'Books and equipment', 'Share your expertise', 'Back an event', 'Partner with us']));
+  plant(xa + 0.45, front - 0.55, { height: 1.4, spread: 0.4, leaves: 70, light: true });
+  plant(xb - 0.5, back + 0.5, { height: 1.6, spread: 0.45, leaves: 80 });
 }
 /** the corridor, the lift lobby and the outside walls; holesN/holesS: openings in the corridor's walls [xa, xb, y0, y1] */
 function upperShell(k, { holesN = [], holesS = [], accent = 0x18234f }) {
@@ -3802,9 +4177,10 @@ function worldBoard(g, w, h) {
 /* Every room off the upper corridors is a room you walk into: its floor and ceiling, its walls, its lights, its
    furniture and a screen or board that says what it's for. All lit live (no bake). */
 const dh = (x) => [x - DOOR_W / 2, x + DOOR_W / 2, 0, DOOR_H];
-function roomPlate(xa, xb, za, zb, floorMat, { lights = true } = {}) {
+function roomPlate(xa, xb, za, zb, floorMat, { lights = true, lamp = 0 } = {}) {
   const { h } = FF, w = xb - xa, d = za - zb;
   const fm = floorMat.clone(); fm.map = repeatOf(floorMat.map, w / 1.6, d / 1.6);
+  if (lamp) { fm.emissive.copy(LAMP); fm.emissiveMap = fm.map; fm.emissiveIntensity = lamp; }
   panel(w, d, fm, (xa + xb) / 2, 0.006, (za + zb) / 2, 'up');
   panel(w, d, M.ceiling, (xa + xb) / 2, h, (za + zb) / 2, 'down');
   if (!lights) return;
@@ -3935,7 +4311,7 @@ function furnishSecond(wall) {
   box(0.03, 0.5, 1.6, M.fabricAccent, 9.8, 1.0, -5.4);
   wallScreen(2.8, 1.58, slideDraw('F2-06 · F2-12 · F2-16 · Question banks', 'Practice, in one place',
     [['Cadet selection', 'Practice material and question sets by stage'], ['Type rating', 'Practice questions and learning resources'], ['Airline preparation', 'Organised question practice']]), 5.6, 1.85, -5.2, '+x');
-  bookshelf(x1, -6.9, -1, { bw: 2.4 });
+  bookshelf(x1, -6.9, -1, { bw: 2.4, tall: true, show: [{ shelf: 3, at: 0.5, w: 0.3, put: showTrophy() }] });
   plant(x1 - 0.5, -8.6, { height: 1.6, spread: 0.5, leaves: 80 });
 
   // F2-01 Cadet Selection Centre: the pathway on the end wall, a round table, a counsellor's desk at the back
@@ -4011,7 +4387,7 @@ function furnishThird(wall) {
    ['F3-02 · USA', 'USA Flight Training', ['Training pathways', 'School information', 'Requirements']],
    ['F3-03 · SOUTH AFRICA', 'South Africa Flight Training', ['Training pathways', 'Licensing considerations']]].forEach(([e, t, l], i) => kiosk(-9.3, -2.2 - i * 2.2, -Math.PI / 2, kioskDraw(e, t, l)));
   cyl(0.4, 0.4, 0.04, M.wood, -11.4, 0.62, -5.4, scene, 32); cyl(0.04, 0.05, 0.6, M.metalDark, -11.4, 0.3, -5.4, scene, 12);
-  if (PROPS.sand_globe) prop('sand_globe', -11.4, 0.64, -5.4, 0.6, { y: 0.42 });
+  deskGlobe(-11.4, 0.64, -5.4, 0.6, 0.44);
   for (const [x, z] of [[-12.2, -4.8], [-10.6, -6.0]]) chairAt(x, z, -11.4, -5.4);
 
   // F3-04, F3-05 FTO Directory & Comparison: a table for six, the comparison on the wall
@@ -4027,7 +4403,7 @@ function furnishThird(wall) {
     for (const ox of [-0.42, 0.42]) chairAt(-2.0 + ox, z - 0.8, -2.0, z);
   }
   wallScreen(2.2, 1.24, slideDraw('F3-06 · International admissions', 'Your documents', ['Passport and visa guidance', 'Medical and licensing papers', 'Admission coordination'], { cols: 1 }), -4.3, 1.85, -4.3, '+x', { px: 1400, glow: 0.6 });
-  bookshelf(0.4, -4.3, -1, { bw: 2.0 });
+  bookshelf(0.4, -4.3, -1, { bw: 2.0, tall: true, show: [{ shelf: 3, at: -0.4, w: 0.34, put: showGlobe() }] });
   plant(0.0, -8.6, { height: 1.5, spread: 0.45, leaves: 70 });
 
   // HGR, FX Airside Experience Zone: a big model airliner, the game kiosks, a flight-experience seat
@@ -4035,6 +4411,8 @@ function furnishThird(wall) {
     cyl(0.9, 1.0, 0.5, M.deskWhite, 0, 0.25, 0, pl, 40); cyl(0.92, 0.92, 0.02, M.cyanLine, 0, 0.5, 0, pl, 40, { cast: false });
     cyl(0.03, 0.03, 1.0, M.metal, 0, 1.0, 0, pl, 10);
     const plane = airliner(); plane.scale.setScalar(2.4); plane.position.set(0, 1.55, 0); plane.rotation.order = 'YZX'; plane.rotation.set(0, -0.7, 0.08); pl.add(plane); }
+  { rbox(0.9, 0.8, 0.9, 0.02, M.deskWhite, 9.6, 0.4, -7.6); box(0.92, 0.03, 0.92, M.paintNavy, 9.6, 0.815, -7.6);   // the trainer, on its own plinth
+    prop('c180', 9.6, 0.832, -7.6, 0.9, { x: 0.95 }); }
   [['LANDING CHALLENGE', 'Land it on the centreline', ['Crosswind, gusts, low cloud', 'Scored on touchdown'], '#ffc531'],
    ['ATC CHALLENGE', 'Clear the traffic', ['Sequence arrivals', 'Hold short, line up, cleared'], '#4fe07a'],
    ['QUIZ ARENA', 'Aviation quiz', ['Aircraft identification', 'Rules of the air'], '#4cc3f2']].forEach(([e, t, l, a], i) => kiosk(x1 - 0.5, -2.2 - i * 2.4, -Math.PI / 2, kioskDraw(e, t, l, a)));
@@ -4213,10 +4591,12 @@ export async function buildAcademy({ renderer: r }) {
   buildLobby();
   tm('lobby');
   scene.traverse((o) => { if (o.isMesh && (o.material === M.glass || o.material?.transparent)) o.castShadow = false; });
+  cutWingDoors();
   const baked = await loadBakedLobby();
   tm('bake');
   if (SCHOOL_NEW) { if (baked) finishInterior(); buildWallArt(); }
-  buildWelcomeCentre(); buildUpperFloors();   // (the campus's ground-floor stands, second and third floors: after the bake, lit live)
+  if (baked && FLOORS > 2) betterLibrary();
+  buildWelcomeCentre(); groundWings(); buildUpperFloors();   // (the campus's ground-floor stands, second and third floors: after the bake, lit live)
   // ?bake=lobby: hand the static interior and its lights to tools/bake_receiver.py (then tools/bake_lobby.py in Blender)
   if (BAKE_MODE === 'lobby') { try { console.info('bake export:', await exportLobbyForBake(), 'parts sent'); } catch (e) { console.warn('bake export failed', e); } }
   dressScene();

@@ -13,9 +13,33 @@
 /** where enquiries go (the Help & Support Centre's form sends to it): left empty until there's an address */
 export const CONTACT = { email: '', phone: '' };
 
+/** the Careers page's list of openings: { title, info } each. Empty: the page says so, and still takes introductions */
+export const OPENINGS = [];
+/** the Sponsors page's list of who supports the academy: { name, info } each. Empty: the page doesn't claim any (and
+ *  the partner wall in the room keeps its frames free) */
+export const PARTNERS = [];
+/** what people can come to us for on each page (the form's choices too): the name, a line, and a few words for the
+ *  boards in the 3D rooms */
+export const CAREER_AREAS = [
+  ['Ground instructors', 'Teach DGCA subjects to CPL and ATPL students, live or recorded.', 'Live classes and recordings'],
+  ['Mentors', 'Pilots and cadets who can guide a student’s plan and keep them on it.', 'Guide a student’s plan'],
+  ['Content and questions', 'Write, check and update study material and practice questions.', 'Write, check and update'],
+  ['Student support', 'Answer enquiries and help students from enrolment to their exams.', 'From enrolment to exams'],
+  ['Media and design', 'Video, graphics and social media that explain aviation clearly.', 'Video, graphics, social'],
+  ['Web and technology', 'Help build this virtual academy and the tools inside it.', 'Build the virtual academy'],
+];
+export const SPONSOR_WAYS = [
+  ['Support a student', 'Contribute towards training or study costs for someone who needs it.', 'Towards training or study costs'],
+  ['Books and equipment', 'Study material, headsets, charts, computers or simulator hardware.', 'Material, headsets, hardware'],
+  ['Share your expertise', 'A guest session, a mentoring slot or a visit to your facility.', 'Guest sessions, mentoring'],
+  ['Back an event', 'A webinar, workshop, competition or career day for students.', 'Webinars, workshops, career days'],
+  ['Partner organisations', 'Flight schools, airlines, colleges and aviation businesses working with us.', 'Schools, airlines, businesses'],
+  ['Something of your own', 'If you have another idea, we would like to hear it.', 'We would like to hear it'],
+];
+
 export const FLOORS_INFO = [
   { key: 'G', label: 'Ground Floor', short: 'G', division: 'Corporate Headquarters & Welcome Centre',
-    purpose: 'Brand story, people, credibility, community and support.' },
+    purpose: 'Brand story, people, credibility, community, careers and support.' },
   { key: '1', label: 'First Floor', short: '1F', division: 'DGCA Academic & Learning Centre',
     purpose: 'CPL/ATPL learning, mentorship, RTR, question practice and the library.' },
   { key: '2', label: 'Second Floor', short: '2F', division: 'Airline Career & Professional Development',
@@ -41,6 +65,9 @@ export const BLUEPRINT = [
     points: ['Announcements', 'Student discussion', 'Video learning', 'Updates'], note: 'Public groups are listed apart from the private communities for enrolled students. Only verified, official links are given here.' }),
   R('G', 'G-07', 'G07', 'Help & Support Centre', null, 'FAQs, the enquiry form, contact details, technical support and admission assistance.', { fit: true, status: 'live', help: true,
     points: ['Frequently asked questions', 'Enquiries and admissions', 'Technical support'] }),
+  // (added to the blueprint at the academy's request, 22 Dec 2026: the two rooms either side of the lobby)
+  R('G', 'G-08', 'G08', 'Careers', null, 'Teach, mentor or work behind the scenes: tell us what you do, and how you’d like to be part of the academy.', { fit: true, status: 'live', page: 'careers', sub: 'Work with us' }),
+  R('G', 'G-09', 'G09', 'Sponsors & Partners', null, 'If you like the work we do, there are many ways to stand behind it. Come forward, and let’s talk about how.', { fit: true, status: 'live', page: 'sponsors', sub: 'Support the work we do' }),
   R('G', 'C', 'C', 'Airside', null, 'Out onto the airfield: the apron, taxiways, runway, hangars and tower.', { fit: true, status: 'live', door: 'C' }),
 
   // ---- first floor
@@ -154,6 +181,7 @@ const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /** the page of a room that has none written by hand: the blueprint's room-page structure (overview, what you'll
  *  find, service details, FAQs, enquire), its status said plainly */
 export function roomPageHTML(r) {
+  if (r.page) return ownPageHTML(r);
   const fl = FLOORS_INFO.find((f) => f.key === r.floor), codes = (r.codes ?? ROOMS.filter((q) => q.id === r.id).map((q) => q.code)).join(' · ');
   const parts = (r.parts || []).map((p) => `
         <h3 class="rp-part__title"><span>${esc(p.code)}</span> ${esc(p.name)}${p.status === 'planned' && r.status !== 'planned' ? ' <em class="rp-soon">Coming soon</em>' : ''}</h3>
@@ -187,6 +215,55 @@ export function roomPageHTML(r) {
         <dl class="rp-faq">${faqs.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join('')}</dl>
         ${r.help ? '' : `<p><button type="button" class="rp-enquire" data-enquire="${esc(r.code)} ${esc(r.name)}">Enquire about ${esc(r.name)}</button></p>`}
       </div>`;
+}
+/** the pages of the Careers room and the Sponsors & Partners room: who or what we're looking for, then a form */
+function ownPageHTML(r) {
+  const fl = FLOORS_INFO.find((f) => f.key === r.floor), jobs = r.page === 'careers';
+  const cards = (list) => `<ul class="rp-cards">${list.map(([t, d]) => `<li><strong>${esc(t)}</strong>${esc(d)}</li>`).join('')}</ul>`;
+  const list = (items, none) => (items.length ? cards(items.map((o) => [o.title ?? o.name, o.info])) : `<p>${none}</p>`);
+  const options = (jobs ? CAREER_AREAS : SPONSOR_WAYS).map(([t]) => `<option>${esc(t)}</option>`).join('') + (jobs ? '<option>Something else</option>' : '<option>Not sure yet</option>');
+  const faqs = jobs ? [
+    ['There’s no opening for what I do. Should I still write?', 'Yes. Tell us what you do and we’ll have your details when something fits.'],
+    ['Do I need to be a pilot?', 'Not for every role. Teaching and mentoring call for aviation knowledge; support, media and technology don’t.'],
+    ['What should I send?', 'A few lines about yourself, your experience, and any licence or qualification that matters for the work. Please don’t send identity documents or licence copies at this stage.'],
+  ] : [
+    ['Who can come forward?', 'Anyone who likes the work we do: individuals, former students, companies, flight schools and other organisations.'],
+    ['Does it have to be money?', 'No. Your time, equipment, study material or a guest session can help just as much.'],
+    ['What happens after I write?', 'We talk first: what you’d like to support, how it would be used and whether you’d like to be named. Nothing is agreed, and no payment is taken, on this page.'],
+  ];
+  return `
+      <div class="rp-hero rp-hero--plain" data-hero="${esc(r.id)}">
+        <div class="rp-hero__text">
+          <p class="rp-eyebrow">${esc(fl.label)} · ${esc(r.code)}</p>
+          <h1 tabindex="-1" class="rp-title">${jobs ? 'Work with us' : 'Stand behind the next generation of pilots'}</h1>
+          <p class="rp-lede">${esc(r.info)}</p>
+        </div>
+      </div>
+      <div class="rp-body">
+        <h2>${jobs ? 'Where you could fit in' : 'Ways to support us'}</h2>
+        ${cards(jobs ? CAREER_AREAS : SPONSOR_WAYS)}
+        <h2>${jobs ? 'Current openings' : 'Our supporters'}</h2>
+        ${jobs ? list(OPENINGS, 'No openings are listed right now. You’re welcome to introduce yourself all the same.')
+    : list(PARTNERS, 'This wall is waiting for its first names. Yours could be one of them.')}
+        <h2>${jobs ? 'Introduce yourself' : 'Come forward'}</h2>
+        ${enquiryForm(jobs ? 'Careers' : 'Sponsorship', `
+          <label>${jobs ? 'I’d like to work in' : 'I’d like to help with'}<select name="service">${options}</select></label>
+          <label>Your name<input name="name" autocomplete="name" required></label>
+          ${jobs ? '' : '<label>Organisation, if any<input name="organisation" autocomplete="organization"></label>'}
+          <label>Email or phone<input name="contact" autocomplete="email" required></label>
+          ${jobs ? '<label>Your experience, in a line or two<textarea name="experience" rows="3"></textarea></label>' : ''}
+          <label>${jobs ? 'Why AviationSpot360?' : 'What you have in mind'}<textarea name="message" rows="4"></textarea></label>`, jobs ? 'Send introduction' : 'Send message')}
+        <h2>Questions</h2>
+        <dl class="rp-faq">${faqs.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join('')}</dl>
+      </div>`;
+}
+/** an enquiry form: main.js opens an email to CONTACT with what was filled in; shut until there's an address */
+function enquiryForm(kind, fields, button) {
+  const has = !!CONTACT.email;
+  return `<form class="rp-form" data-enquiry-form="${esc(kind)}">${fields}
+          <button type="submit"${has ? '' : ' disabled'}>${esc(button)}</button>
+          ${has ? '<p class="rp-note">This opens an email with your answers filled in. You can add to it before you send it.</p>' : '<p class="rp-note">This form opens soon: the contact details are being added.</p>'}
+        </form>`;
 }
 function helpHTML() {
   const has = CONTACT.email || CONTACT.phone;

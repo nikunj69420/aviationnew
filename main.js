@@ -4089,6 +4089,11 @@ const ROOMS = {
    fades in where the door was. Ground-floor rooms are stands and signs in the lobby, a few steps away. */
 const LIFT_KEYS = ['G', 'F', '2', '3'];
 const DIRECT = { G03: 1, G04: 1, G05: 1, G06: 1, G07: 1 };
+// the two rooms in the ground floor's wings: the walk across the lobby to the door, in, and what you look at
+const WING_IN = {
+  G08: { walk: [[-2.9, 0, -6.4], [-3.3, 0, -10.2], [-4.6, 0, -12.7]], view: [-6.4, 0, -13.15], in: [[-8.6, 0, -13.15], [-9.7, 0, -12.7], [-10.0, 0, -12.1]], look: [-12.1, 1.35, -6.4] },
+  G09: { walk: [[1.9, 0, -2.9], [4.4, 0, -3.15], [5.7, 0, -4.4]], view: [6.4, 0, -4.95], in: [[8.6, 0, -4.95], [9.2, 0, -5.4], [9.3, 0, -5.8]], look: [13.5, 1.5, -3.9] },
+};
 const WALK_IN = {   // the furnished rooms: where you walk to inside, and what you look at
   F207: { in: [[-1.2, 0, -8.3], [-1.0, 0, -7.7]], look: [-4.6, 2.1, -3.7] },
   F208: { in: [[-12.4, 0, -8.3], [-12.7, 0, -7.9]], look: [-10.0, 2.1, -3.7] },
@@ -4115,6 +4120,8 @@ function campusPlan(id) {
       const d = [Math.sin(Math.PI / 2 - 0.35), Math.cos(Math.PI / 2 - 0.35)];
       return { floor: 0, walk: [[-2.6, y, sp.z + 1.2]], view: [sp.x + d[0] * 1.9, y, sp.z + d[1] * 1.9], look: [sp.x, 1.2, sp.z] };
     }
+    const wing = WING_IN[id], up = ([x, , z]) => [x, y, z];
+    if (wing) return { floor: 0, walk: wing.walk.map(up), view: up(wing.view), look: [sp.x, y - 0.2, sp.z], door: id, inside: wing.in.map(up), insideLook: wing.look };
     if (id === 'G06') return { floor: 0, walk: [[1.6, y, -3.4]], view: [2.4, y, -3.6], look: [5.6, 2.0, -6.6] };
     return { floor: 0, walk: [[0.4, y, -4.6]], view: [0, y, -5.6], look: [0, 1.0, -7.3] };   // G07: the counter
   }
@@ -4205,6 +4212,7 @@ function endVisit() { showSkip(false); if (screenFaces[activeRoom]) screenFaces[
 async function enterRoom(id) {
   if (mode !== 'walk') return;
   if (CLIPS?.has(id) && (id !== 'C' || NO3D)) return clipVisit(id);
+  if (NO3D && !ROOMS[id] && id !== 'C') return enterCampus(id);   // (a phone, the room not filmed: its page straight away, no 3D loaded for it)
   if (FILM_LIVE && !READY3D) return filmRoom(id);
   if (!academy) return;
   if (id === 'C' && LITE && !OUTSIDE_WARMED) return filmRoom('C', warmOutside());
@@ -4657,7 +4665,7 @@ function doorAt(x, y) {
   if (!academy || mode !== 'walk' || smoothP < 1 - 0.35 / segs) return null;
   ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  const ids = ['A', 'B', 'C'];
+  const ids = ['A', 'B', 'C', 'G08', 'G09'];
   const hit = ray.intersectObjects(ids.map((k) => academy.DOORS[k]?.leaf).filter(Boolean), false)[0];
   return hit ? hit.object.userData.room : null;
 }
@@ -4703,8 +4711,10 @@ pageEl.addEventListener('submit', (e) => {
   const f = e.target.closest('[data-enquiry-form]'); if (!f) return;
   e.preventDefault();
   if (!CONTACT.email) return;
-  const d = new FormData(f), body = `${d.get('message') || ''}\n\n${d.get('name')}\n${d.get('contact')}`;
-  location.href = `mailto:${CONTACT.email}?subject=${encodeURIComponent('Enquiry: ' + d.get('service'))}&body=${encodeURIComponent(body)}`;
+  const d = new FormData(f), kind = f.dataset.enquiryForm || 'Enquiry';
+  const extra = [['experience', 'Experience'], ['organisation', 'Organisation']].filter(([k]) => d.get(k)).map(([k, l]) => `${l}: ${d.get(k)}`);
+  const body = [d.get('message') || '', ...extra, `${d.get('name')}\n${d.get('contact')}`].filter(Boolean).join('\n\n');
+  location.href = `mailto:${CONTACT.email}?subject=${encodeURIComponent(`${kind}: ${d.get('service')}`)}&body=${encodeURIComponent(body)}`;
 });
 // (a finger down on a room's button: its clip starts loading in full, the moment before the click; on a phone only the
 // first bytes of each were loaded ahead, clips.js warm)
