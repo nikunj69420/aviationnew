@@ -16,6 +16,12 @@ import { KTX2 } from './ktx2list.js';
 import { LOW_MEM } from './tier.js';
 import { dropMips } from './gpu.js';
 
+// (a phone that shows the film and the filmed visits never draws the 3D: its textures aren't fetched until it's asked for)
+let held = null;
+export function holdTextures() { held ??= []; }
+export function releaseTextures() { const h = held; held = null; h?.forEach((f) => f()); }
+const whenWanted = (f) => { if (held) held.push(f); else f(); };
+
 const supported = typeof createImageBitmap !== 'undefined' && typeof ImageBitmap !== 'undefined';
 let ktx2 = null;
 
@@ -51,8 +57,7 @@ export class BitmapTextureLoader extends THREE.Loader {
       // a compressed texture from the start (three picks its upload path by type), filled when the transcode is done
       const tex = new THREE.CompressedTexture([], 0, 0);
       tex.flipY = false; tex.generateMipmaps = false;
-      this.manager.itemStart(url);
-      ktx2.load(k, (t) => {
+      whenWanted(() => { this.manager.itemStart(url); ktx2.load(k, (t) => {
         tex.image = t.image; tex.image.src = src;
         tex.mipmaps = t.mipmaps; tex.format = t.format; tex.type = t.type;
         tex.minFilter = t.mipmaps.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
@@ -62,7 +67,7 @@ export class BitmapTextureLoader extends THREE.Loader {
         if (LOW_MEM) dropMips(tex, 512);   // (a light device, tier.js: the ground and wall photographs at 512 px)
         onLoad?.(tex);
         this.manager.itemEnd(url);
-      }, onProgress, (e) => { console.warn('KTX2 failed, image left empty:', k, e); onError?.(e); this.manager.itemError(url); this.manager.itemEnd(url); });
+      }, onProgress, (e) => { console.warn('KTX2 failed, image left empty:', k, e); onError?.(e); this.manager.itemError(url); this.manager.itemEnd(url); }); });
       return tex;
     }
     if (!supported) return this.fallback.load(url, onLoad, onProgress, onError);
@@ -72,12 +77,12 @@ export class BitmapTextureLoader extends THREE.Loader {
     loader.setCrossOrigin(this.crossOrigin);
     loader.setPath(this.path);
     loader.setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    loader.load(url, (bitmap) => {
+    whenWanted(() => loader.load(url, (bitmap) => {
       try { bitmap.src = src; } catch (e) { /* (an expando: best effort) */ }
       texture.image = bitmap;
       texture.needsUpdate = true;
       onLoad?.(texture);
-    }, onProgress, onError);
+    }, onProgress, onError));
     return texture;
   }
 }

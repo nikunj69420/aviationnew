@@ -50,7 +50,7 @@ export function createFilm({ after, small = false, portrait = false, onProgress 
     const pool = takes.length > 1 ? takes.filter((t) => t !== last) : takes;
     const take = pool[(Math.random() * pool.length) | 0];
     try { localStorage.setItem('as360-take', String(take)); } catch (e) { /* private mode */ }
-    const shape = upright ? 'p' : small ? '720' : '1080';
+    const shape = upright ? (small && m.p720 ? 'p720' : 'p') : small ? '720' : '1080';
     man.take = take; man.shape = shape;
     a.src = `video/t${take}a-${shape}.mp4?v=${m.v}`;
     c.src = `video/t${take}c-${shape}.mp4?v=${m.v}`;

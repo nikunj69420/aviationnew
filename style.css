@@ -21,6 +21,13 @@ html.lenis-stopped { overflow: hidden; }   /* (stopped means stopped: a touch sc
 .clips video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; }
 .clips video.is-fade { transition: opacity .28s ease; }
 .clips video.is-on { opacity: 1; }
+/* airside's viewpoints and rides as filmed loops (main.js showStill): over the film, under the card */
+.stills { position: fixed; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
+.still { position: absolute; inset: 0; opacity: 0; transition: opacity .35s ease; }
+.still.is-on { opacity: 1; }
+.still img, .still video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.still video { opacity: 0; transition: opacity .2s; }
+.still video.is-on { opacity: 1; }
 /* (the hand-off into a room's page: the clip's last frame carries on into the screen as the page settles over it) */
 .clips video.is-through { transform: scale(1.1); transition: transform .8s cubic-bezier(.3,.5,.3,1); }
 .film-wait { position: fixed; left: 50%; top: 24px; z-index: 7; transform: translate(-50%, -8px); opacity: 0; transition: opacity .3s, transform .3s;
@@ -506,3 +513,102 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 .rp-part__title span { margin-right: 8px; font: 600 13px/1 'JetBrains Mono', ui-monospace, monospace; color: var(--accent); vertical-align: 3px; }
 .rp-soon { margin-left: 8px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,197,49,.5); font: 600 12px/1 var(--text); font-style: normal; color: #ffc531; vertical-align: 3px; }
 .rp-parts .rp-cards { margin-bottom: 6px; }
+
+/* the lift's ride left out of a walk upstairs: a quick dip (main.js pace) */
+.dip { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; background: #0c1836; }
+
+/* ================================================================ phones and small screens
+   Upright: everything the thumb needs is in the lower half, nothing is cut off by a notch or the home bar, and the
+   directory shows two rooms to a row with its list scrolling inside it. Sideways (a low screen): the same, side by side. */
+button, a, summary, select, input, textarea { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.intro__go { white-space: nowrap; }
+.explore { top: calc(20px + env(safe-area-inset-top)); right: calc(20px + env(safe-area-inset-right)); }
+.back { top: calc(20px + env(safe-area-inset-top)); left: calc(20px + env(safe-area-inset-left)); }
+.explore__list { max-height: calc(100dvh - 96px); overflow-y: auto; overscroll-behavior: contain; }
+.rp-bar { padding-top: calc(16px + env(safe-area-inset-top)); padding-left: max(clamp(16px, 4vw, 48px), env(safe-area-inset-left)); padding-right: max(clamp(16px, 4vw, 48px), env(safe-area-inset-right)); }
+.rp-foot { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+.map-credit { bottom: calc(10px + env(safe-area-inset-bottom)); }
+@media (hover: none) {   /* (a tap leaves "hover" behind on a touch screen: the button stayed lit and lifted) */
+  .doors button:hover, .explore__list button:hover, .rp-back:hover, .rp-form button:not(:disabled):hover, .rp-enquire:hover, .intro__go:hover { transform: none; }
+  .doors .doors__rooms button:hover { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.22); }
+  .doors button.is-up:hover .doors__tag, .doors button:hover .doors__tag:not(.doors__tag--up) { background: #f2f4f8; color: #111c44; }
+  .doors .doors__rooms button:active { background: rgba(0,162,229,.35); border-color: #00a2e5; }
+}
+@media (max-width: 700px), (max-height: 500px) {
+  .map-credit { bottom: calc(5px + env(safe-area-inset-bottom)); right: 8px; padding: 3px 7px; }
+  .explore { top: calc(14px + env(safe-area-inset-top)); right: calc(14px + env(safe-area-inset-right)); }
+  .back { top: calc(14px + env(safe-area-inset-top)); left: calc(14px + env(safe-area-inset-left)); }
+  .rp-bar { padding-top: calc(10px + env(safe-area-inset-top)); padding-bottom: 10px; }
+  .rp-logo { height: 30px; }
+  .intro__go { letter-spacing: .14em; font-size: 13px; padding: 14px 16px 14px 24px; }
+  .rp-hero.rp-hero--plain { min-height: 0; padding-top: 44px; padding-bottom: 28px; }
+  .rp-form button, .rp-enquire { width: 100%; }
+}
+@media (max-width: 700px) {
+  .intro__cue { bottom: calc(44px + env(safe-area-inset-bottom)); }
+  .intro__copy { left: 20px; right: 20px; max-width: none; bottom: calc(128px + env(safe-area-inset-bottom)); }
+  .intro__eyebrow { margin-bottom: 14px; font-size: 12px; letter-spacing: .1em !important; text-wrap: balance; }
+  .intro__title { font-size: clamp(40px, 12.4vw, 60px); margin-bottom: 16px; }
+  .card { bottom: calc(28px + env(safe-area-inset-bottom)); left: 12px; right: 12px; width: auto; padding: 18px 16px 14px; }
+}
+/* the directory, on phones and small tablets */
+@media (max-width: 820px), (max-height: 500px) {
+  .doors.doors--campus:not([hidden]) { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: flex-start; overflow: hidden; gap: 0;
+    bottom: calc(32px + env(safe-area-inset-bottom)); }
+  .doors--campus .doors__title, .doors__tabs, .doors__purpose { flex: none; }
+  .doors__floor:not([hidden]) { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+  .doors__rooms { grid-auto-rows: max-content; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-right: -4px; padding-right: 4px; }
+  .doors__rooms.has-more { -webkit-mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0,0,0,.15)); mask-image: linear-gradient(#000 calc(100% - 44px), rgba(0,0,0,.15)); }
+}
+@media (max-width: 560px) {
+  .doors.doors--campus { width: calc(100vw - 20px); max-height: 57dvh; padding: 12px 10px 10px; }
+  .doors--campus .doors__title { letter-spacing: .08em; }
+  .doors__title span { display: none; }   /* (the wall behind already says where you are) */
+  .doors__purpose { margin-bottom: 9px; font-size: 13px; line-height: 1.35; }
+  .doors__rooms { grid-template-columns: 1fr 1fr; gap: 7px; }
+  .doors .doors__rooms button { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 6px; min-height: 66px; padding: 9px 10px; }
+  .doors--campus .doors__rooms .doors__tag { min-width: 0; width: auto; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 12px; }
+  .doors .doors__rooms .doors__tag.doors__tag--up { font-size: 12px; }
+  .doors__rooms .doors__body strong { font-size: 14px; line-height: 1.22; }
+  .doors__rooms .doors__body span { display: none; }
+}
+@media (max-width: 560px) and (max-height: 700px) { .doors__purpose { display: none; } }
+/* held sideways */
+@media (max-height: 500px) and (orientation: landscape) {
+  .intro__copy { top: calc(18px + env(safe-area-inset-top)); bottom: auto; left: calc(28px + env(safe-area-inset-left)); transform: none; max-width: min(560px, 68vw); }
+  .intro__eyebrow { margin-bottom: 10px; font-size: 12px; letter-spacing: .12em; }
+  .intro__title { font-size: clamp(32px, 12.5vh, 50px); margin-bottom: 12px; }
+  .intro__lede { font-size: 15px; line-height: 1.45; }
+  .intro__cue { left: calc(28px + env(safe-area-inset-left)); bottom: calc(26px + env(safe-area-inset-bottom)); transform: none; }
+  .doors.doors--campus { width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)); max-height: calc(100dvh - 98px); padding: 9px 10px; }
+  .doors--campus .doors__title, .doors__purpose { display: none; }
+  .doors .doors__tabs button { min-height: 40px; }
+  .doors__tabs { margin-bottom: 8px; }
+  .doors__rooms { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 7px; }
+  .doors .doors__rooms button { min-height: 50px; padding: 6px 9px; }
+  .doors__rooms .doors__body span { display: none; }
+  .rp-bar { padding-top: calc(7px + env(safe-area-inset-top)); padding-bottom: 7px; }
+  .rp-hero.rp-hero--plain { padding-top: 28px; padding-bottom: 20px; }
+  .card { top: auto; bottom: 14px; right: 14px; transform: none; max-height: calc(100dvh - 90px); }
+}
+/* airside's card on a phone: the viewpoints come first, the view stays clear above them */
+@media (max-width: 700px) {
+  .card { max-height: 52dvh; }
+  .card__points { display: none; }
+  .card__lede { font-size: 14px; }
+  .card__title { font-size: 22px; }
+}
+/* touring on a phone, upright or sideways: the viewpoints and rides are two rows to swipe along, the view clear above them */
+@media (max-width: 700px), (max-height: 500px) {
+  .card.is-compact { padding: 10px 0 12px; overflow: hidden; }
+  .card.is-compact .card__eyebrow, .card.is-compact .card__title { display: none; }
+  .card .card__group { margin: 0 -16px; }
+  .card.is-compact .card__group { margin: 0; }
+  .card .card__group + .card__group { margin-top: 10px; }
+  .card .card__label { margin: 0 14px 6px; }
+  .card .card__grid { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 0 14px; }
+  .card .card__grid::-webkit-scrollbar { display: none; }
+  .card .card__grid button { flex: none; white-space: nowrap; }
+}
+@media (max-height: 500px) { .card { width: 330px; padding: 14px 16px; } .card__points, .card__lede { display: none; } .card__title { font-size: 20px; margin-bottom: 0; } }

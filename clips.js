@@ -6,7 +6,9 @@
 // '1440' and '1080' are 16:9; 'p' is filmed upright (9:16), for phones held upright, where the camera inside the school
 // sees wider (main.js portraitFov); its R is reception itself, the view widening from the fly-in's.
 //
-// createClips({ before, note, big }) -> {     (big: 1440 allowed, where the screen has the pixels)
+// 'p720' is 'p' at two thirds the size, for phones whose screen it fills and for slow connections.
+//
+// createClips({ before, note, big, small }) -> {     (big: 1440 allowed, where the screen has the pixels)
 //   ready: Promise<bool>       the list is here
 //   has(id)                    a clip of this visit for this screen's shape
 //   prefetch(ids)              the clips loading ahead, one after another (not on a phone, or with data saver: there
@@ -22,7 +24,7 @@
 
 const once = (el, ev) => new Promise((r) => el.addEventListener(ev, r, { once: true }));
 
-export function createClips({ before = null, note = () => () => {}, big = true } = {}) {
+export function createClips({ before = null, note = () => () => {}, big = true, small = false } = {}) {
   const layer = document.createElement('div');
   layer.className = 'clips';
   layer.setAttribute('aria-hidden', 'true');
@@ -35,7 +37,7 @@ export function createClips({ before = null, note = () => () => {}, big = true }
   const shape = () => {
     if (!man) return null;
     const W = innerWidth, H = innerHeight, d = devicePixelRatio || 1;
-    if (H > W * 1.05 && man.shapes.p) return 'p';
+    if (H > W * 1.05 && man.shapes.p) return small && man.shapes.p720 ? 'p720' : 'p';   // (small: a screen 720p fills, or a slow connection)
     if (big && man.shapes['1440'] && (W * d > 2100 || H * d > 1200)) return '1440';   // (big: not on a phone)
     return man.shapes['1080'] ? '1080' : null;
   };
@@ -98,18 +100,19 @@ export function createClips({ before = null, note = () => () => {}, big = true }
       if (v.error || v.readyState < 2) throw new Error('clip would not load: ' + key);
       if (v.currentTime !== 0) { v.currentTime = 0; await once(v, 'seeked'); }
       v.classList.toggle('is-fade', fade);
-      layer.append(v);   // (on top of any clip already showing)
+      if (id === 'R') layer.prepend(v); else layer.append(v);   // (on top of any clip already showing; reception under them all: a room may have been tapped already)
       v.playbackRate = rate;
       await v.play();
       // shown with its first frame on the screen (not a frame before)
       await new Promise((r) => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(() => r()) : setTimeout(r, 40)));
       done();
       v.classList.add('is-on');
+      if (id === 'R') base = v;   // (from now, not once it has played: a visit begun meanwhile leaves it be)
       setTimeout(onShown, fade ? 300 : 0);   // (once it covers the screen)
       // the one under it (the way in, when this is the way back) let go of
-      for (const [k, o] of els) if (o !== v && o !== base && o.classList.contains('is-on')) setTimeout(() => { o.classList.remove('is-on'); o.pause(); }, 120);
+      if (id !== 'R') for (const [k, o] of els) if (o !== v && o !== base && o.classList.contains('is-on')) setTimeout(() => { o.classList.remove('is-on'); o.pause(); }, 120);
       if (dir === 'in' && id !== 'R' && !els.has(`${id}-out-${s}`)) els.set(`${id}-out-${s}`, video(url(id, 'out', s)));   // (the way back, loading while this plays)
-      playing = v;
+      if (id !== 'R' || !playing) playing = v;
       if (!v.ended) await Promise.race([once(v, 'ended'), once(v, 'error'), stall(v)]);
       if (playing === v) playing = null;
       if (v.error) throw v.error;
@@ -166,10 +169,9 @@ export function createClips({ before = null, note = () => () => {}, big = true }
   }
   async function reception() {
     await ready;
-    if (shape() !== 'p' || !has('R', 'p')) return false;
-    const ok = await play('R', 'in', { fade: true });
-    if (ok) base = els.get(`R-in-p`);
-    return ok;
+    const s = shape();
+    if (!s?.startsWith('p') || !has('R', s)) return false;
+    return play('R', 'in', { fade: true });
   }
   return { ready, has: (id) => !!man && has(id), prefetch, warm, play, hide, skip, through, reception, shape };
 }

@@ -21,7 +21,7 @@ import { TOWN_BOUNDS, TOWN_GLSL, CITY_BIG } from './town.js';
 import { capTextures, matte, releaseUploaded } from './gpu.js';
 import { LOW_MEM, HANDHELD, markLowMemory, texCap } from './tier.js';
 import { facadeFinish } from './facade.js';
-import { BitmapTextureLoader, initKTX2 } from './bitmaps.js';
+import { BitmapTextureLoader, initKTX2, holdTextures, releaseTextures } from './bitmaps.js';
 import { buildNewTerminal } from './terminal_new.js';
 import { buildHangarsNew, lightUp, CLEAR as HANGAR_CLEAR } from './hangars_new.js';
 import { buildRoadsNew, mouths as roadMouths, medianCuts, FOB_X, slipMarkings } from './roads_new.js';
@@ -32,7 +32,7 @@ const DEBUG = new URLSearchParams(location.search).has('debug');
 // ?record=N: film the intro for the video version (take N), frame by frame, at a fixed size, each frame posted to
 // tools/frame_receiver.py (port 5181); see recordTake. Each take salts the air traffic differently (which stand pushes
 // back, which airline flies which jet), so the takes show different aircraft.
-const REC = (() => {
+let REC = (() => {   // (or set by recordViews, on the site as a visitor has it)
   const q = new URLSearchParams(location.search), take = q.get('record');
   return take ? { take: Math.max(1, parseInt(take, 10) || 1), tag: take.replace(/\W/g, ''), w: +(q.get('w') || 1920), h: +(q.get('h') || 1080), fps: 30, cfps: 60, dt: 1 / 30, hold: 7, perSeg: 100,
     only: q.get('only') || 'ac',
@@ -48,19 +48,23 @@ const REC = (() => {
 // airside. ?3d: the live scene all the way, as before.
 const FILM_WANTED = !REC && !/[?&](3d|bake)\b/.test(location.search) && !!document.createElement('video').canPlayType?.('video/mp4; codecs="avc1.640028"');
 const FILM_PORTRAIT = true;                                                  // (is there a portrait cut, for phones held upright)
-// the clip's shape and size for this screen: 720p where that's as sharp as the screen can show, else 1080p
+// the clip's shape and size for this screen: 720p where that's as sharp as the screen can show, or on a slow or metered
+// connection (less than half the download), else 1080p
+const SLOW_NET = (() => { const c = navigator.connection; return !!c && (!!c.saveData || /2g|3g/.test(c.effectiveType ?? '')); })();
 const FILM_SHAPE = (() => {
   const W = innerWidth, H = innerHeight, portrait = FILM_PORTRAIT && H > W * 1.15;
   const vw = portrait ? 1080 : 1920, vh = portrait ? 2160 : 1080, k = Math.max(W / vw, H / vh);
-  return { portrait, vw, vh, k, small: !portrait && k * (devicePixelRatio || 1) * 1.5 <= 1.15 };
+  return { portrait, vw, vh, k, small: SLOW_NET || k * (devicePixelRatio || 1) * 1.5 <= 1.15 };
 })();
 let FILM = null, FILM_LIVE = false, READY3D = false;
 // The room visits as video (clips.js): from the button to the room's screen and into its page, and back, filmed from
 // this scene (?record=rooms): smooth and at full quality on any device. A phone or a light device (LOW_MEM) with the
 // film never builds the 3D at all: reception is the film's picture (upright: its own clip), and airside is filmed too.
 const CLIPS = REC || /[?&](3d|bake)\b/.test(location.search) ? null
-  : createClips({ before: document.querySelector('.vignette'), note: () => waitNote('Opening the door\u2026'), big: !HANDHELD });
+  : createClips({ before: document.querySelector('.vignette'), note: () => waitNote('Opening the door\u2026'), big: !HANDHELD, small: HANDHELD && FILM_SHAPE.small });
 const NO3D = !!CLIPS && FILM_WANTED && LOW_MEM;
+if (NO3D) holdTextures();   // (4 MB of ground, sky and light this device won't draw; load3D lets them through if it's ever needed)
+const SKY_HELD = [], skyWanted = (f) => { if (NO3D) SKY_HELD.push(f); else f(); };
 let CLIP_VISIT = null, clipCover = false;   // (a clip over the screen: the 3D isn't drawn)
 // with the film, the way in is one way: once the walk reaches reception the scroll stays there (ARRIVED), and the film,
 // done with, is let go of once the 3D has the picture (FILM_DONE)
@@ -68,7 +72,8 @@ let ARRIVED = false, FILM_DONE = false, FLYING = false, FLY_U = null;
 // The fly-in (the film's clip c, filmed at 60 fps): the route from the opening view to reception, a stretch of time
 // for each shot (seconds), through them without stopping (the scroll version eased to a halt at every one); u(t) is a
 // monotone cubic through the shots, from rest and to rest. The live 3D follows the same u while it plays.
-const FLY_SEGS = [2.2, 1.9, 1.5, 1.1, 0.85, 0.9], FLY_DUR = FLY_SEGS.reduce((a, b) => a + b, 0);
+const FLY_PACE = REC ? 1 : 1.5;   // (its clip is cut to the same pace: tools/quick_clips.py)
+const FLY_SEGS = [2.2, 1.9, 1.5, 1.1, 0.85, 0.9].map((s) => s / FLY_PACE), FLY_DUR = FLY_SEGS.reduce((a, b) => a + b, 0);
 const flyU = (() => {
   const n = FLY_SEGS.length, T = [0], U = [0];
   for (let i = 0; i < n; i++) { T.push(T[i] + FLY_SEGS[i]); U.push((i + 1) / n); }
@@ -250,7 +255,7 @@ const nextTurn = () => new Promise((r) => { const ch = new MessageChannel(); ch.
 // (and with the school loaded first, the rest of the world, built while the visitor is inside, waits while a walk
 // through the school plays: its building in between frames made the walk stutter)
 let WORLD_BEHIND = false;
-const quiet = () => FLYING || (WORLD_BEHIND && mode === 'moving');
+const quiet = () => FLYING || ((WORLD_BEHIND || CLIP_VISIT) && mode === 'moving');
 const flyGate = () => new Promise((r) => { const w = () => (quiet() ? setTimeout(w, 150) : r()); w(); });
 const breathe = () => (quiet() ? flyGate() : nextTurn());
 // (a frame where there is one; a covered window may get none, so never more than 60 ms)
@@ -265,12 +270,12 @@ const gltfLoader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).set
 initKTX2(renderer);   // (GPU-compressed textures where there are KTX2 copies: bitmaps.js, tools/ktx2_convert.py)
 const texLoader = new BitmapTextureLoader(manager);   // (KTX2, else decodes off the main thread: bitmaps.js)
 
-new RGBELoader(manager).load('tex/kloofendal_day_1k.hdr', (hdr) => {
+skyWanted(() => new RGBELoader(manager).load('tex/kloofendal_day_1k.hdr', (hdr) => {
   hdr.mapping = THREE.EquirectangularReflectionMapping;
   scene.environment = hdr;
   scene.environmentIntensity = 0.3;
-});
-new THREE.TextureLoader(manager).load('tex/sky_day.jpg', (t) => {   // (an <img>, unflipped: it's drawn into a canvas to grade it) (t is reassigned to the graded sky below, for the haze colour)
+}));
+skyWanted(() => new THREE.TextureLoader(manager).load('tex/sky_day.jpg', (t) => {   // (an <img>, unflipped: it's drawn into a canvas to grade it) (t is reassigned to the graded sky below, for the haze colour)
   // graded to golden hour (dusk.js): warmer towards the horizon, a glow where the sun sits
   const graded = gradeSky(t.image, SUN_DIR);
   const sky = new THREE.CanvasTexture(graded);
@@ -290,7 +295,7 @@ new THREE.TextureLoader(manager).load('tex/sky_day.jpg', (t) => {   // (an <img>
   for (let i = 0; i < px.length; i += 4) { r += px[i]; gg += px[i + 1]; b += px[i + 2]; }
   const n = px.length / 4;
   scene.fog.color.setRGB(r / n / 255, gg / n / 255, b / n / 255, THREE.SRGBColorSpace).multiplyScalar(0.95);
-});
+}));
 
 function pbr(name, { color = 0xffffff, rough = 1, normalScale = 1 } = {}) {
   const set = (t, srgb) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = MAX_ANISO; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
@@ -1082,6 +1087,7 @@ const READY3D_P = new Promise((r) => { ready3D = r; });
 /** the 3D scene: loaded, built and warmed; with the film it takes over quietly, without the descent of its own */
 function load3D() {
   if (LOAD3D) return LOAD3D;
+  releaseTextures(); SKY_HELD.splice(0).forEach((f) => f());
   LITE = FILM_LIVE;
   if (LITE) TOWN_STANDIN_P = fetch(CITY_BIG ? 'data/town_standin_big.json' : 'data/town_standin.json').then((r) => r.json()).catch((e) => { console.warn('town stand-in', e); return null; });
   else IMPOSTORS();
@@ -1122,6 +1128,7 @@ async function schoolFirst() {
   WORLD_BEHIND = true;
   await loadWorld();
   await nearLive().catch((e) => console.warn('near things', e));
+  setTimeout(warmOutside, 600);   // (ahead of time, while the visitor is at reception or reading: the airside doors then open at once)
 }
 /** airside: the world's first draws, once (behind the "opening the doors" note: a few seconds) */
 function warmOutside() {
@@ -1743,6 +1750,8 @@ async function build() {
   later.push(() => apronActivity(M));
   later.push(() => rampCrew(M, [[-62, AIR_FACE - 19.2, 2.6], [-48, AIR_FACE - 40, 0.5], [6, AIR_FACE - 20, 3.2], [-4, AIR_FACE - 33, -1.4], [48, AIR_FACE - 19.2, 2.4], [62, AIR_FACE - 45, 1.2]]));
   later.push(() => trainerCircuit(M, air));
+  later.push(() => schoolTrainers(M));
+  later.push(() => hangarTraffic(M));
 
   // ---- control tower, cargo terminal, maintenance hangars, VOR
   LANDMARKS.push(place(fit(M('atc'), 'y', L.tower.h), L.tower.x, L.tower.z, -Math.PI / 2 + 0.3));
@@ -2784,6 +2793,7 @@ function trainerCircuit(M, { T, runwayBusy }) {
   });
 }
 const followers = {};
+const ridesReady = async () => { while (!followers.trainer || !followers.departure) await new Promise((r) => setTimeout(r, 200)); };   // (the trainer joins the traffic a little after the airfield)
 const STAND_GSE = {};
 
 // ---------------------------------------------------------------- engines and lights
@@ -3167,7 +3177,7 @@ function buildMRO(M, P) {
   }
 }
 
-// ---------------------------------------------------------------- the ground school's ramp (empty for now)
+// ---------------------------------------------------------------- the ground school's ramp
 function buildAcademyRamp(P) {
   const r = L.acad.ramp, cx = L.acad.x;
   // two rows of trainer parking spots (yellow "T" tie-downs), nose toward the taxilane, and the taxilane itself
@@ -3188,6 +3198,51 @@ function buildAcademyRamp(P) {
   }
   P.line('yellow', [r.link[1], r.z0 - 100], [r.link[1], r.z1 - 2], 0.3);
   P.line('white', [r.x0 + 2, r.z0 - 2], [r.x1 - 2, r.z0 - 2], 0.2);
+}
+
+/** The school's own trainers: some on their tie-downs with the crew about, and two always taxiing, round the ramp's lane
+ *  and the apron's on the painted lines (buildAcademyRamp), stopping on the way out for the run-up checks. (The airside
+ *  view opens on this ramp, and the airliners never come by it.) */
+function schoolTrainers(M) {
+  const r = L.acad.ramp, x = r.link[1], lz = r.z0 - 100, lane = L.apron.lane, q = 16, w = x - 36, e = x + 36;
+  const plane = () => place(fit(M('c180'), 'x', 7.8, Math.PI), 0, 0);
+  // parked, nose to the lane (the tie-downs: every 15 m from x0 + 18, in two rows)
+  for (const [row, k] of [[1, 0], [1, 1], [1, 4], [0, 1], [0, 3], [0, 4]]) {
+    const p = plane(); p.position.set(r.x0 + 18 + k * 15, 0, r.z0 - [40, 75][row] - 3); p.rotation.y = Math.PI / 2;
+    trafficAgent(p, { kind: 'aircraft', r: 5, half: 5.5 });
+  }
+  rampCrew(M, [[r.x0 + 21, r.z0 - 84, 2.4], [r.x0 + 37.5, r.z0 - 72, -1.9], [r.x0 + 73, r.z0 - 85, 0.4]]);
+  const disc = new THREE.MeshBasicMaterial({ color: 0x20242a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
+  const loop = route(x, lane).line(w + q, lane, { v: 6 }).arc(w + q, lane + q, q, -Math.PI / 2, -Math.PI, { v: 4 })
+    .line(w, lz - q, { v: 5 }).arc(w + q, lz - q, q, Math.PI, Math.PI / 2, { v: 4 }).line(e - q, lz, { v: 5 })
+    .arc(e - q, lz - q, q, Math.PI / 2, 0, { v: 4 }).line(e, lane + q, { v: 5 }).arc(e - q, lane + q, q, 0, -Math.PI / 2, { v: 4 }).line(x, lane, { v: 6 }).build();
+  const HOLD = 9, EASE = 3, T = loop.dur + HOLD + EASE, at = loop.timeWhere((p) => p[0] > x && p[2] > lz - 1);   // (on the ramp's lane, midway)
+  for (const off of [0, 0.5]) {
+    const p = plane(), prop = new THREE.Mesh(new THREE.CircleGeometry(0.95, 24).rotateY(Math.PI / 2), disc);
+    prop.position.set(3.85, 1.25, 0); p.add(prop);
+    trafficAgent(p, { kind: 'aircraft', r: 5, half: 5.5 });
+    movers.push((t) => {
+      const u = (t + off * T) % T, a = u - at;
+      // (it slows to its stop and pulls away again, over EASE seconds either side)
+      const tau = a < -EASE ? u + EASE / 2 : a < 0 ? at - a * a / EASE / 2 : a < HOLD ? at : a < HOLD + EASE ? at + (a - HOLD) ** 2 / EASE / 2 : u - HOLD - EASE / 2;
+      loop.at(tau % loop.dur, p);
+    });
+  }
+}
+
+/** In front of the hangars: a business jet taxiing in and round on the painted lines, a tug and a fuel truck about their
+ *  work the other half of the way round (the airliners never come this far west) */
+function hangarTraffic(M) {
+  const m = L.mro, [h1, h2] = m.xs, lane = L.apron.lane, zf = m.doorZ - 32, q = 18, c = 12;
+  // up hangar 2's centreline, west along the lane, down hangar 1's, and back east past the doors
+  const mid = (h1 + h2) / 2, loop = route(mid, lane).line(h1 + q, lane, { v: 6 }).arc(h1 + q, lane + q, q, -Math.PI / 2, -Math.PI, { v: 4 })
+    .line(h1, zf - c, { v: 4 }).arc(h1 + c, zf - c, c, Math.PI, Math.PI / 2, { v: 3 }).line(h2 - c, zf, { v: 5 })
+    .arc(h2 - c, zf - c, c, Math.PI / 2, 0, { v: 3 }).line(h2, lane + q, { v: 4 }).arc(h2 - q, lane + q, q, 0, -Math.PI / 2, { v: 4 }).line(mid, lane, { v: 6 }).build();
+  for (const [off, obj, kind] of [[0, fit(M('vlj'), 'x', 10.6, -Math.PI / 2), 'aircraft'], [0.42, fit(M('pushback'), 'y', 2.6, Math.PI / 2), 'vehicle'], [0.6, fit(M('fueltruck'), 'x', 11, Math.PI / 2), 'vehicle']]) {
+    place(obj, 0, 0);
+    trafficAgent(obj, { kind, r: 5.5, half: kind === 'aircraft' ? 5.5 : 1.4 });
+    movers.push((t) => loop.at((t + off * loop.dur) % loop.dur, obj));
+  }
 }
 
 // ---------------------------------------------------------------- airport services
@@ -4164,13 +4219,13 @@ const CARDS = {
     points: ['FTOs by country and location, including partner schools', 'Training programmes and licence pathways offered', 'Facilities and fleet information where verified', 'Entry requirements, indicative duration and costs'],
     // world positions: where to fly the camera, what to look at
     views: [
-      { label: 'School ramp', pos: null, look: null },
-      { label: 'Down the runway', pos: [1650, 70, L.rwy.z + 120], look: [-600, 0, L.rwy.z] },
-      { label: 'Final approach', pos: [2350, 85, L.rwy.z], look: [1200, 0, L.rwy.z] },
-      { label: 'Terminal & stands', pos: [150, 45, -160], look: [0, 6, -30] },
-      { label: 'Control tower', pos: [L.tower.x - 6, 55, L.tower.z - 8], look: [-300, 0, L.rwy.z] },
-      { label: 'Cargo terminal', pos: [620, 40, -220], look: [470, 5, -20] },
-      { label: 'Hangars', pos: [-190, 30, -220], look: [-283, 8, -70] },
+      { label: 'School ramp', still: 'ramp', pos: null, look: null },
+      { label: 'Down the runway', still: 'runway', pos: [1650, 70, L.rwy.z + 120], look: [-600, 0, L.rwy.z] },
+      { label: 'Final approach', still: 'approach', pos: [2350, 85, L.rwy.z], look: [1200, 0, L.rwy.z] },
+      { label: 'Terminal & stands', still: 'terminal', pos: [150, 45, -160], look: [0, 6, -30] },
+      { label: 'Control tower', still: 'tower', pos: [L.tower.x - 6, 55, L.tower.z - 8], look: [-300, 0, L.rwy.z] },
+      { label: 'Cargo terminal', still: 'cargo', pos: [620, 40, -220], look: [470, 5, -20] },
+      { label: 'Hangars', still: 'hangars', pos: [-190, 30, -220], look: [-283, 8, -70] },
     ],
     // ride along with an aircraft: the camera follows it (followCam)
     rides: [{ label: 'Trainer circuit', follow: 'trainer' }, { label: 'Airliner departure', follow: 'departure' }] },
@@ -4212,30 +4267,56 @@ function endVisit() { showSkip(false); if (screenFaces[activeRoom]) screenFaces[
 async function enterRoom(id) {
   if (mode !== 'walk') return;
   if (CLIPS?.has(id) && (id !== 'C' || NO3D)) return clipVisit(id);
-  if (NO3D && !ROOMS[id] && id !== 'C') return enterCampus(id);   // (a phone, the room not filmed: its page straight away, no 3D loaded for it)
+  if (NO3D && id === 'C') return airsideStills();
+  if (NO3D) return enterCampus(id, true);   // (a phone, the room not filmed: its page straight away, no 3D loaded for it)
+  if (FILM_LIVE && !READY3D && id === 'C' && CLIPS?.has('C')) { load3D(); return clipVisit('C'); }   // (airside's film now; the live airfield takes over once it's built: airsideLive)
+  if (FILM_LIVE && !READY3D && roomById(id) && id !== 'C') { load3D(); return enterCampus(id, true); }   // (the 3D still loading behind the film: no waiting at the door, its page straight away)
   if (FILM_LIVE && !READY3D) return filmRoom(id);
   if (!academy) return;
-  if (id === 'C' && LITE && !OUTSIDE_WARMED) return filmRoom('C', warmOutside());
+  if (id === 'C' && LITE && !OUTSIDE_WARMED) return CLIPS?.has('C') ? clipVisit('C') : filmRoom('C', warmOutside());
   if (id === 'C') return enterAirside();
   if (!ROOMS[id]) return enterCampus(id);
   startVisit(id);
   try { await dressScreen(id); } catch (e) { console.warn('screen snapshot', e); }   // (the room's own screen stays if it fails)
   roomTl = buildVisit(id);
-  roomTl.timeScale(REDUCED ? 8 : 1).play();   // (with reduced motion, the walk is over in moments)
+  pace(roomTl);
   showSkip(true);
 }
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** a campus room: its page straight away where there's no 3D to walk in (a phone with the visits filmed), else the walk */
 let directPage = false;
-function enterCampus(id) {
+function enterCampus(id, direct = false) {
   if (!roomById(id)) return;
   ensurePage(id);
-  const plan = academy && CAMPUS_FLOORS > 2 ? campusPlan(id) : null;
+  const plan = !direct && academy && CAMPUS_FLOORS > 2 ? campusPlan(id) : null;
   if (!plan) { startVisit(id); mode = 'room'; directPage = true; openPage(id, { fade: true }); return; }
   startVisit(id);
   roomTl = buildVisit(id, plan);
-  roomTl.timeScale(REDUCED ? 8 : 1).play();
+  pace(roomTl);
   showSkip(true);
+}
+/** plays a visit, or its way back, quickly: the walks are laid out at an easy pace and played at several times that
+ *  (4 seconds to a room on this floor, 6 to one upstairs, about half that coming back; the filmed visits are cut to the
+ *  same: tools/quick_clips.py). The lift's ride is left out: a quick dip from stepping in to the doors opening */
+const PACE = { in: 3, up: 4, back: 4.5, upBack: 6 };
+let dipEl = null;
+function pace(tl, back = false) {
+  const cut = tl.data?.cut, rate = REDUCED ? 12 : back ? (cut ? PACE.upBack : PACE.back) : (cut ? PACE.up : PACE.in);
+  tl.timeScale(rate);
+  if (back) tl.reverse(); else tl.play();
+  if (!cut) return;
+  if (!dipEl) { dipEl = Object.assign(document.createElement('div'), { className: 'dip' }); document.querySelector('.vignette').before(dipEl); }
+  let dipped = false;
+  const lead = 0.11 * rate;   // (the dip closes just as it gets there)
+  tl.eventCallback('onUpdate', () => {
+    const t = tl.time();
+    if (dipped || t <= cut[0] - lead || t >= cut[1] + lead || (back ? t > cut[1] + lead : false)) return;
+    dipped = true;
+    gsap.to(dipEl, { opacity: 1, duration: 0.11, ease: 'none', onComplete: () => {
+      if (roomTl === tl && mode === 'moving') { const now = tl.time(); if (now > cut[0] - lead * 2 && now < cut[1] + lead * 2) tl.time(back ? cut[0] : cut[1]); }
+      gsap.to(dipEl, { opacity: 0, duration: 0.22, delay: 0.03, ease: 'power1.out' });
+    } });
+  });
 }
 
 /** One room visit as a timeline: every step is a pure function of its own progress, so it reverses exactly. */
@@ -4278,6 +4359,7 @@ function buildVisit(id, plan = null) {
     // step in, looking into the car
     { const from = lastLook.clone(), into = P([10.6, 1.55, -12.6]);
       seg(1.5, (u) => { roomCam.pos.lerpVectors(L0, car, u); roomCam.look.lerpVectors(from, into, smooth(clamp01(u * 1.5))); }); t += 1.5; lastLook = into; }
+    const cutIn = t;   // (from here to the doors upstairs: left out when it plays, see pace)
     // turn round to face the doors (the long way past the side wall, as people do)
     { const c0 = car.clone();
       seg(1.3, (u) => { const a = Math.PI * u; roomCam.pos.copy(c0); roomCam.look.set(c0.x + Math.cos(a) * 2, 1.55, c0.z + Math.sin(a) * 2); }); t += 1.3; lastLook = P([academy.LIFT.x - 1.95, 1.55, -12.6]); }
@@ -4298,6 +4380,7 @@ function buildVisit(id, plan = null) {
       }, 'none'); t += D;
       lastLook = look0.clone().setY(look0.y + ff); }
     t += 0.45;   // (arrived: a beat before the doors open)
+    tl.data = { cut: [cutIn, t + 0.08] };
     tl.to(LS, { ['open' + key]: 1, duration: 1.5, ease: 'power2.out' }, t); t += 1.0;
     w = walk([P([academy.LIFT.x + 0.05, (academy.STOREY ?? academy.LIFT.ff) * floor + 1.62, -12.6]), ...r.walk.map(P), P(r.view)], plan ? P(plan.look) : roomLook);
   } else {
@@ -4409,10 +4492,10 @@ function openPage(id, { fade = false } = {}) {
   // little larger: one push through the screen, not two pictures of the page)
   if (fade && !REDUCED) {
     pageEl.style.transition = 'none'; pageEl.style.opacity = '0'; pageEl.style.transform = 'scale(1.06)'; void pageEl.offsetWidth;
-    pageEl.style.transition = 'opacity .55s ease-out, transform .8s cubic-bezier(.2,.6,.25,1)';
+    pageEl.style.transition = 'opacity .3s ease-out, transform .45s cubic-bezier(.2,.6,.25,1)';
     pageEl.style.transform = '';
     CLIPS?.through();
-    setTimeout(() => { if (pageOpen) pageEl.style.transition = ''; }, 850);
+    setTimeout(() => { if (pageOpen) pageEl.style.transition = ''; }, 500);
   } else pageEl.style.transition = '';
   pageEl.style.opacity = '1';
   pageEl.classList.add('is-open'); pageOpen = true; diving = false;
@@ -4429,7 +4512,7 @@ pageEl.addEventListener('click', (e) => { if (e.target.closest('[data-page-back]
 
 function leaveRoom() {
   if (CLIP_VISIT && mode === 'room') return leaveClip();
-  if (directPage && mode === 'room') { directPage = false; closePage(); endVisit(); return; }
+  if (directPage && mode === 'room') { directPage = false; if (activeRoom === 'C') { backBtn.hidden = true; hideCard(); showStill(null); } closePage(); endVisit(); return; }
   if (!roomTl || mode !== 'room') return;
   backBtn.hidden = true;
   hideCard(); hideTip();
@@ -4437,14 +4520,14 @@ function leaveRoom() {
   if (activeRoom !== 'C') {
     closePage();                       // the screen behind it shows the same picture: nothing jumps
     mode = 'moving';
-    roomTl.timeScale(REDUCED ? 8 : 1.35).reverse();
+    pace(roomTl, true);
     showSkip(true);
     return;
   }
   // airside: if a viewpoint or a ride moved the camera, fly back to where the path ended, then retrace it
   const c = COURSES.C, endPos = toWorld(c.pos), endLook = toWorld(c.look);
   mode = 'moving';
-  const back = () => { roomTl.timeScale(1.4).reverse(); showSkip(true); };
+  const back = () => { pace(roomTl, true); showSkip(true); };
   if (roomCam.pos.distanceTo(endPos) < 1) return back();
   flyTo(endPos, endLook, back);
 }
@@ -4473,7 +4556,7 @@ function showSkip(on) {
     document.body.append(skipBtn);
   }
   clearTimeout(skipBtn._t);
-  if (on) skipBtn._t = setTimeout(() => { skipBtn.hidden = false; requestAnimationFrame(() => skipBtn.classList.add('is-on')); }, 1200);   // (once the walk is under way)
+  if (on) skipBtn._t = setTimeout(() => { skipBtn.hidden = false; requestAnimationFrame(() => skipBtn.classList.add('is-on')); }, 500);   // (once the walk is under way)
   else { skipBtn.classList.remove('is-on'); skipBtn.hidden = true; }
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && skipBtn && !skipBtn.hidden) { e.stopImmediatePropagation(); skipWalk(); } });   // (not also out of the room it lands in)
@@ -4490,25 +4573,85 @@ function skipWalk() {
 async function clipVisit(id) {
   startVisit(id); CLIP_VISIT = id;   // (the camera held where it is, under the clip as it fades in)
   showSkip(true);
-  const ok = await CLIPS.play(id, 'in', { fade: !NO3D, rate: REDUCED ? 4 : 1, onShown: () => { if (CLIP_VISIT === id) clipCover = true; } });
+  const ok = await CLIPS.play(id, 'in', { fade: !NO3D, rate: REDUCED ? 2 : 1, onShown: () => { if (CLIP_VISIT === id) clipCover = true; } });
   showSkip(false);
   if (!ok) {
     CLIPS.hide(); clipCover = false; CLIP_VISIT = null; mode = 'walk'; activeRoom = null; html.classList.remove('in-room');
-    if (READY3D || !NO3D) enterRoom(id);   // (CLIPS.has is false for it now: the live walk)
+    enterRoom(id);   // (CLIPS.has is false for it now: the live walk, or on a phone its page)
     return;
   }
   mode = 'room';
-  if (id === 'C') { backBtn.hidden = false; showCard('C', { still: NO3D }); history.replaceState(null, '', '#airside'); }
+  if (id === 'C') { backBtn.hidden = false; showCard('C', { still: true }); history.replaceState(null, '', '#airside'); showStill('ramp'); fetchStills(); if (!NO3D) airsideLive(); }
   else openPage(id, { fade: true });
+}
+/** airside's viewpoints and rides as filmed loops, the traffic moving (video/views, tools/film_views.py), for where the
+ *  live airfield isn't there: a phone, or a computer still building it (then the live view takes over at the same spot).
+ *  k: a viewpoint's `still` or a ride's `follow`, null for none. The loop's first frame shows straight away, the loop
+ *  over it as soon as it plays (with reduced motion, or where the phone won't autoplay, that picture stays) */
+let stillEl = null, stillNow = null, viewNow = null;
+const stillURL = (k) => `video/views/${k}-${innerWidth >= innerHeight ? 'l' : HANDHELD && FILM_SHAPE.small ? 'p720' : 'p'}`;
+async function showStill(k) {
+  stillNow = k;
+  const drop = (els, ms) => setTimeout(() => els.forEach((o) => { const v = o.querySelector('video'); if (v) { v.pause(); v.removeAttribute('src'); v.load(); } o.remove(); }), ms);
+  const old = stillEl ? [...stillEl.children] : [];
+  if (!k) { old.forEach((o) => o.classList.remove('is-on')); drop(old, 450); return; }
+  if (!stillEl) { stillEl = Object.assign(document.createElement('div'), { className: 'stills' }); document.querySelector('.vignette').before(stillEl); }
+  const url = stillURL(k), box = Object.assign(document.createElement('div'), { className: 'still' }), im = Object.assign(new Image(), { alt: '', src: url + '.webp' });
+  box.dataset.url = url;
+  try { await im.decode(); } catch { return; }
+  if (stillNow !== k || activeRoom !== 'C') return;
+  box.append(im); stillEl.append(box); void box.offsetWidth; box.classList.add('is-on');
+  drop(old, 450);
+  if (REDUCED) return;
+  const v = Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, preload: 'auto', src: url + '.mp4' });
+  v.addEventListener('playing', () => v.classList.add('is-on'), { once: true });
+  box.append(v); v.play().catch(() => {});
+}
+addEventListener('resize', () => { if (stillNow && stillEl?.lastElementChild?.dataset.url !== stillURL(stillNow)) showStill(stillNow); });
+/** the other viewpoints' first frames fetched ahead, one at a time (not on a slow connection: each when it's asked for) */
+async function fetchStills() {
+  if (SLOW_NET) return;
+  for (const v of [...CARDS.C.views, ...CARDS.C.rides]) { if (activeRoom !== 'C' || READY3D) return; try { await Object.assign(new Image(), { src: stillURL(v.still ?? v.follow) + '.webp' }).decode(); } catch { return; } }
+}
+/** airside on a phone whose film won't load: straight to the ramp's picture and the card */
+function airsideStills() {
+  startVisit('C'); mode = 'room'; directPage = true;
+  showStill('ramp'); backBtn.hidden = false; showCard('C', { still: true }); fetchStills();
+  history.replaceState(null, '', '#airside');
+}
+/** airside, come to by its film while the airfield was still being built: once it's there, the live view takes the place
+ *  of the film's last frame (the same spot), and the card gets its viewpoints and ride-alongs */
+let LIVE_AIRSIDE = false;
+async function airsideLive() {
+  await READY3D_P; await warmOutside(); await ridesReady();
+  if (CLIP_VISIT !== 'C' || mode !== 'room' || LIVE_AIRSIDE) return;
+  // (at whichever viewpoint or ride its loop shows)
+  const c = COURSES.C, at = () => {
+    const v = viewNow, f = followers[v?.follow];
+    follow = f ? v.follow : null;
+    if (f) { f.userData.cam = null; roomCam.pos.copy(f.position).add(new THREE.Vector3(40, 20, 0)); roomCam.look.copy(f.position); return; }
+    roomCam.pos.copy(v?.pos ? new THREE.Vector3(...v.pos) : toWorld(c.pos)); roomCam.look.copy(v?.look ? new THREE.Vector3(...v.look) : toWorld(c.look));
+  };
+  LIVE_AIRSIDE = true;
+  at();
+  clipCover = false;
+  await new Promise((r) => setTimeout(r, 250));   // (a few live frames under it first)
+  if (CLIP_VISIT !== 'C' || mode !== 'room') return;
+  if (!viewNow?.follow) at(); CLIPS.hide(true); showStill(null); showCard('C', { picked: viewNow });
 }
 /** back from a visit as video: the way in reversed, then reception (the live 3D drawn again under it, or its picture) */
 async function leaveClip() {
   const id = CLIP_VISIT;
-  backBtn.hidden = true; hideCard(); hideTip(); follow = null;
+  if (LIVE_AIRSIDE) {   // (from wherever a viewpoint or a ride took the camera, to where the film of the way back starts)
+    LIVE_AIRSIDE = false;
+    const end = toWorld(COURSES.C.pos);
+    if (roomCam.pos.distanceTo(end) > 1) { backBtn.hidden = true; hideCard(); hideTip(); follow = null; mode = 'moving'; flyTo(end, toWorld(COURSES.C.look), () => { mode = 'room'; leaveClip(); }); return; }
+  }
+  backBtn.hidden = true; hideCard(); hideTip(); follow = null; showStill(null);
   if (id !== 'C') closePage(); else history.replaceState(null, '', location.pathname + location.search);
   mode = 'moving';
   showSkip(true);
-  await CLIPS.play(id, 'out', { rate: REDUCED ? 4 : 1 });
+  await CLIPS.play(id, 'out', { rate: REDUCED ? 2 : 1, onShown: () => { if (CLIP_VISIT === id) clipCover = true; } });
   showSkip(false);
   clipCover = false;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -4524,7 +4667,7 @@ function filmRoom(id, until = READY3D_P) {
   until.then(() => {
     filmWait.remove(); filmWait = null;
     // (the film fades off the same view first)
-    setTimeout(() => { if (mode === 'walk' && smoothP > 1 - 0.4 / segs) enterRoom(id); }, 650);
+    setTimeout(() => { if (mode === 'walk' && smoothP > 1 - 0.4 / segs) enterRoom(id); }, 250);
   });
 }
 
@@ -4556,7 +4699,7 @@ function enterAirside() {
   apply();
   roomTl = gsap.timeline({ onComplete: () => { mode = 'room'; backBtn.hidden = false; showCard('C'); history.replaceState(null, '', '#airside'); },
     onReverseComplete: () => { history.replaceState(null, '', location.pathname + location.search); endVisit(); } });
-  if (REDUCED) roomTl.timeScale(8);
+  roomTl.timeScale(REDUCED ? 12 : PACE.in);
   showSkip(true);
   roomTl.to(academy.DOORS.C, { open: 1, duration: 1.6, ease: 'sine.inOut' }, 3.2)
     .to(st, { t: 1, duration: c.dur, ease: 'sine.inOut', onUpdate: apply }, 0);
@@ -4566,21 +4709,22 @@ function enterAirside() {
 const card = document.getElementById('card'), tip = document.getElementById('tip');
 const field = (k) => card.querySelector(`[data-f="${k}"]`);
 let follow = null;
-function showCard(id, { still = false } = {}) {
+function showCard(id, { still = false, picked = null } = {}) {   // (still: no live airfield here, or not yet: the viewpoints and rides are filmed loops, showStill)
   const c = CARDS[id];
+  viewNow = picked;
   if (!CLIP_VISIT) showSkip(false);
   field('eyebrow').textContent = c.eyebrow; field('title').textContent = c.title; field('lede').textContent = c.lede;
   field('points').replaceChildren(...c.points.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
   const btns = (list, onPick) => list.map((v, i) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: v.label });
-    b.setAttribute('aria-pressed', String(i === 0 && list === c.views));
-    b.addEventListener('click', () => { card.querySelectorAll('.card__grid button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); onPick(v); });
+    b.setAttribute('aria-pressed', String(picked ? v === picked : i === 0 && list === c.views));
+    b.addEventListener('click', () => { card.querySelectorAll('.card__grid button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); onPick(v); if (matchMedia('(max-width: 700px), (max-height: 500px)').matches) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });   // (a phone's rows scroll: the picked one in sight)
     return b;
   });
-  field('views-wrap').hidden = !c.views || still; field('rides-wrap').hidden = !c.rides || still;   // (still: a filmed visit, nothing to fly to)
-  if (c.views) field('views').replaceChildren(...btns(c.views, (v) => { follow = null; card.classList.toggle('is-compact', !!v.pos); flyTo(v.pos ? new THREE.Vector3(...v.pos) : toWorld(COURSES.C.pos), v.look ? new THREE.Vector3(...v.look) : toWorld(COURSES.C.look)); }));
-  if (c.rides) field('rides').replaceChildren(...btns(c.rides, (v) => { follow = v.follow; card.classList.add('is-compact'); }));
-  card.classList.remove('is-compact');
+  field('views-wrap').hidden = !c.views; field('rides-wrap').hidden = !c.rides;
+  if (c.views) field('views').replaceChildren(...btns(c.views, (v) => { follow = null; viewNow = v; card.classList.toggle('is-compact', !!v.pos); if (still) return showStill(v.still); flyTo(v.pos ? new THREE.Vector3(...v.pos) : toWorld(COURSES.C.pos), v.look ? new THREE.Vector3(...v.look) : toWorld(COURSES.C.look)); }));
+  if (c.rides) field('rides').replaceChildren(...btns(c.rides, (v) => { viewNow = v; card.classList.add('is-compact'); if (still) return showStill(v.follow); follow = v.follow; }));
+  card.classList.toggle('is-compact', !!(picked?.pos || picked?.follow));
   card.hidden = false;
   requestAnimationFrame(() => card.classList.add('is-open'));
 }
@@ -4589,7 +4733,7 @@ function hideCard() { card.classList.remove('is-open'); setTimeout(() => { if (!
 function flyTo(pos, look, done) {
   const p0 = roomCam.pos.clone(), l0 = roomCam.look.clone(), st = { t: 0 };
   const lift = Math.min(160, p0.distanceTo(pos) * 0.25);
-  gsap.to(st, { t: 1, duration: 2.6, ease: 'power2.inOut', onUpdate: () => {
+  gsap.to(st, { t: 1, duration: 1.7, ease: 'power2.inOut', onUpdate: () => {
     roomCam.pos.lerpVectors(p0, pos, st.t); roomCam.pos.y += Math.sin(Math.PI * st.t) * lift;
     roomCam.look.lerpVectors(l0, look, smooth(st.t));
   }, onComplete: done });
@@ -4688,7 +4832,8 @@ if (CAMPUS_FLOORS > 2) {
   const floors = FLOORS_INFO.slice(0, CAMPUS_FLOORS);
   const roomBtn = (r) => `<button type="button" data-room="${escH(r.id)}"><span class="doors__tag${r.floor !== 'G' ? ' doors__tag--up' : ''}">${escH(r.code)}</span><span class="doors__body"><strong>${escH(r.name)}</strong><span>${escH(r.sub ?? r.group ?? ({ A: 'Capt. Choudhary Sourabh, his story', B: 'Who we are and how we work', C: 'Out onto the airfield' }[r.id] ?? r.info.split(/[,.]/)[0]))}${r.status === 'planned' ? ' · coming soon' : ''}</span></span></button>`;
   doorsNav.classList.add('doors--campus');
-  doorsNav.innerHTML = `<p class="doors__title">Reception · where would you like to go?</p>
+  doorsNav.setAttribute('data-lenis-prevent', '');   // (its list scrolls under a finger, the page itself held still)
+  doorsNav.innerHTML = `<p class="doors__title"><span>Reception · </span>where would you like to go?</p>
     <div class="doors__tabs" role="tablist" aria-label="Floors">${floors.map((f, i) => `<button type="button" role="tab" data-floor="${f.key}" aria-selected="${i === 0}"><b>${f.short}</b><span>${escH(f.division)}</span></button>`).join('')}</div>
     ${floors.map((f, i) => `<div class="doors__floor" role="tabpanel" data-floor-panel="${f.key}"${i ? ' hidden' : ''}><p class="doors__purpose">${escH(f.label)} · ${escH(f.purpose)}</p><div class="doors__rooms">${CAMPUS.filter((r) => r.floor === f.key).map(roomBtn).join('')}</div></div>`).join('')}`;
   const list = document.getElementById('exploreList');
@@ -4698,7 +4843,14 @@ if (CAMPUS_FLOORS > 2) {
 function showFloor(key) {
   for (const t of doorsNav.querySelectorAll('[data-floor]')) t.setAttribute('aria-selected', String(t.dataset.floor === key));
   for (const p of doorsNav.querySelectorAll('[data-floor-panel]')) p.hidden = p.dataset.floorPanel !== key;
+  moreRooms(); setTimeout(moreRooms, 900);   // (and once its buttons have risen into place)
 }
+/** on a phone the rooms scroll inside the panel: its lower edge fades while there are more below */
+function moreRooms() {
+  for (const l of doorsNav.querySelectorAll('.doors__rooms')) if (l.clientHeight) l.classList.toggle('has-more', l.scrollHeight - l.scrollTop - l.clientHeight > 6);
+}
+doorsNav.addEventListener('scroll', moreRooms, { passive: true, capture: true });
+addEventListener('resize', moreRooms);
 // Enquire (on every room's page): the Help & Support Centre's page, the room already chosen in its form
 pageEl.addEventListener('click', (e) => {
   const b = e.target.closest('[data-enquire]'); if (!b) return;
@@ -4718,10 +4870,17 @@ pageEl.addEventListener('submit', (e) => {
 });
 // (a finger down on a room's button: its clip starts loading in full, the moment before the click; on a phone only the
 // first bytes of each were loaded ahead, clips.js warm)
-addEventListener('pointerdown', (e) => { const b = e.target.closest?.('[data-room], [data-go]'); const id = b?.dataset.room || b?.dataset.go; if (id && CLIPS && (id !== 'C' || NO3D)) CLIPS.warm(id); }, { passive: true, capture: true });
+let warmT = 0;
+addEventListener('pointerdown', (e) => {
+  const b = e.target.closest?.('[data-room], [data-go]'), id = b?.dataset.room || b?.dataset.go;
+  if (!id || !CLIPS || (id === 'C' && !NO3D)) return;
+  // (a finger may only be scrolling the list: it has to stay a moment, or the clip's megabytes would load for nothing)
+  if (e.pointerType === 'touch') { clearTimeout(warmT); warmT = setTimeout(() => CLIPS.warm(id), 160); } else CLIPS.warm(id);
+}, { passive: true, capture: true });
+addEventListener('pointercancel', () => clearTimeout(warmT), { passive: true, capture: true });   // (it scrolls)
 function setDoorsVisible(on) {
   if (on === !doorsNav.hidden && doorsNav.classList.contains('is-open') === on) return;
-  if (on) { doorsNav.hidden = false; requestAnimationFrame(() => doorsNav.classList.add('is-open')); }
+  if (on) { doorsNav.hidden = false; requestAnimationFrame(() => { doorsNav.classList.add('is-open'); moreRooms(); }); setTimeout(moreRooms, 900); }
   else { doorsNav.classList.remove('is-open'); setTimeout(() => { if (!doorsNav.classList.contains('is-open')) doorsNav.hidden = true; }, 450); }
 }
 exploreToggle.addEventListener('click', () => { const on = !exploreNav.classList.contains('is-open'); exploreNav.classList.toggle('is-open', on); exploreToggle.setAttribute('aria-expanded', String(on)); });
@@ -4776,6 +4935,8 @@ if (DEBUG) {
       await fetch(`${sink}/file?name=town_standin.json`, { method: 'POST', body });
       return `${t.buildings.length} buildings, ${t.roads.length} streets, ${t.water.length} lakes, ${TOWN_TREES.length} trees, ${(body.length / 1024) | 0} KB`;
     },
+    get airsideLive() { return LIVE_AIRSIDE && !clipCover && mode === 'room'; },
+    filmViews: (o) => recordViews(o).catch((e) => { console.error(e); document.title = 'REC FAILED ' + e; }),
     bakeWindows, get indoors() { return indoors; },
     streetNet,                                                                     // the loading map's data, live                                                   // jump the traffic's clock (s)
   };
@@ -5133,10 +5294,10 @@ function frame() {
   if (academy) {
     local.copy(camPos).sub(academy.group.position);
     const nearFront = Math.abs(local.x) < 5 && local.z < 7 && local.z > -4 && local.y < 4;
-    entranceOpen += ((nearFront ? 1 : 0) - entranceOpen) * Math.min(1, dt * 4);
+    entranceOpen += ((nearFront ? 1 : 0) - entranceOpen) * Math.min(1, dt * 8);
     for (const leaf of academy.entrance) leaf.position.x = leaf.userData.closedX + Math.sign(leaf.userData.closedX) * 1.36 * smooth(entranceOpen);
     const nearBack = activeRoom === 'C' && local.z < -17 && local.z > -30;
-    exitOpen += ((nearBack ? 1 : 0) - exitOpen) * Math.min(1, dt * 4);
+    exitOpen += ((nearBack ? 1 : 0) - exitOpen) * Math.min(1, dt * 14);
     for (const g of academy.exit) g.position.x = g.userData.closedX + Math.sign(g.userData.closedX) * 0.75 * smooth(exitOpen);
     for (const d of Object.values(academy.DOORS)) {
       d.pivot.rotation.y = d.sign * smooth(d.open) * (d.pivot2 ? 1.5 : 1.75);
@@ -5196,8 +5357,8 @@ function frame() {
   smallShadows(camera.position.y < 70);
   const _fp = renderer.info.programs.length, _ft = performance.now(), _sh = renderer.shadowMap.needsUpdate;
   detailCull();
-  // (while a room's page covers the screen, nothing is drawn; a hidden scene draws only for a warm-up waiting on a frame)
-  if (!pageOpen && !clipCover && (!sceneHidden || (AFTER_FRAME.length && !FLYING))) { BLOOM.render(bloomK); AFTER_FRAME.shift()?.(); }
+  // (while a room's page or a film covers the screen, or the scene is hidden, it draws only for a warm-up waiting on a frame)
+  if ((!pageOpen && !clipCover && !sceneHidden) || (AFTER_FRAME.length && !quiet())) { BLOOM.render(bloomK); AFTER_FRAME.shift()?.(); }
   if (DEBUG && performance.now() - _ft > 150) (window.__loadLog ||= []).push(`  slow frame ${((performance.now() - T0) / 1000).toFixed(1)}s: ${(performance.now() - _ft) | 0}ms, mode ${mode}, +${renderer.info.programs.length - _fp} programs, shadows ${_sh}, ${renderer.info.render.calls} calls, cam y ${camera.position.y | 0}`);
 }
 renderer.setAnimationLoop(frame);
@@ -5212,7 +5373,7 @@ const FOV = 42;
 function portraitFov(dt) {
   const a = camera.aspect;
   let want = FOV;
-  if (a < 0.95 && (REC ? REC.rooms && inSchool() : indoors) && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
+  if (a < 0.95 && (REC ? inSchool() && REC.rooms : indoors) && (!FILM_LIVE || FILM_DONE)) want = Math.min(68, 2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(FOV / 2)) * 0.95 / a)));
   if (mode !== 'walk' && activeRoom !== 'C') return;
   if (Math.abs(camera.fov - want) < 0.01) { if (camera.fov !== want) { camera.fov = want; camera.updateProjectionMatrix(); } return; }
   camera.fov += (want - camera.fov) * Math.min(1, dt * 3);
@@ -5318,6 +5479,68 @@ async function recordRooms() {
   await Promise.all(inFlight);
   await fetch(`${R.sink}/done?take=${R.tag}`, { method: 'POST', body: JSON.stringify({ clips: counts, fps: R.rfps, w: R.w, h: R.h, pw: R.pw, ph: R.ph }) });
   document.title = `RECORDED ${R.tag}`;
+}
+/** __dbg.filmViews() (?debug, once the live airfield is there): films airside's viewpoints and its two rides, the traffic moving, as loops for where the live airfield
+ *  isn't there (video/views; tools/film_views.py receives, cuts and encodes them). Each viewpoint is filmed while the
+ *  most is going on in it: the whole traffic cycle is run through first, and scored by what moves in its picture. */
+async function recordViews({ secs = 12, ids = '', shape = '', sink = 'http://localhost:5181' } = {}) {
+  await ridesReady(); for (let n = -1; n !== TRAFFIC.agents.length;) { n = TRAFFIC.agents.length; await new Promise((r) => setTimeout(r, 6000)); }   // (all the traffic in)
+  const only = ids ? ids.split(',') : null, inFlight = [];
+  const R = REC = { take: 1, tag: 'views', w: 1920, h: 1080, dt: 1 / 30, sink };   // (from here on: exactly the frame's size, and one frame of time each)
+  renderer.setAnimationLoop(null);
+  const post = async (path, body) => { for (let k = 0; ; k++) try { return await fetch(`${R.sink}/${path}`, { method: 'POST', body }); } catch (e) { if (k > 8) throw e; await new Promise((r) => setTimeout(r, 200 + 300 * k)); } };
+  const c = COURSES.C, T = TRAFFIC.AIR.T, cam = new THREE.PerspectiveCamera(FOV, 1, 1, 6000), v3 = new THREE.Vector3();
+  const spots = [...CARDS.C.views.map((v) => ({ id: v.still, pos: v.pos ? new THREE.Vector3(...v.pos) : toWorld(c.pos), look: v.look ? new THREE.Vector3(...v.look) : toWorld(c.look) })),
+    ...CARDS.C.rides.map((v) => ({ id: v.follow, follow: v.follow }))].filter((v) => !only || only.includes(v.id));
+  startVisit('C'); mode = 'room'; document.documentElement.classList.add('in-room');
+  // every agent's place, second by second, through one whole cycle
+  const t0 = Math.ceil(elapsed / T) * T, track = [];
+  for (let i = 0; i <= T + 20; i++) {
+    for (const f of movers) f(t0 + i, 0.05);
+    track.push({ at: TRAFFIC.agents.map((a) => (a.obj.visible ? a.obj.position.clone() : null)), trainer: followers.trainer.position.clone() });
+    if (i % 60 === 0) await nextTurn();
+  }
+  const best = (spot, aspect) => {
+    cam.aspect = aspect; cam.position.copy(spot.pos); cam.lookAt(spot.look); cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+    const seen = track.map((s) => s.at.map((p) => { if (!p) return null; v3.copy(p).project(cam); return v3.z < 1 && Math.abs(v3.x) < 0.95 && Math.abs(v3.y) < 0.95 ? [v3.x * aspect, v3.y, p.distanceTo(cam.position)] : null; }));
+    const score = seen.map((s, i) => (i ? s.reduce((sum, a, k) => {
+      const b = seen[i - 1][k], ag = TRAFFIC.agents[k]; if (!a || !b) return sum;
+      const moved = Math.hypot(a[0] - b[0], a[1] - b[1]), size = Math.min(0.6, ag.r / a[2] / Math.tan(FOV * Math.PI / 360));
+      return sum + Math.min(1, moved * 12) * size * (ag.kind === 'aircraft' ? 1 : 0.35);
+    }, 0) : 0));
+    let at = 0, top = -1;
+    for (let i = 0; i + secs < score.length; i++) { let n = 0; for (let k = 1; k <= secs; k++) n += score[i + k]; if (n > top) { top = n; at = i; } }
+    return [t0 + T + at, top];
+  };
+  for (const [tag, w, h] of [['l', 1920, 1080], ['p', 1080, 2160]]) {
+    if (shape && shape !== tag) continue;
+    R.w = w; R.h = h; fitCanvas(); camera.fov = FOV; camera.updateProjectionMatrix();
+    for (const spot of spots) {
+      const fps = spot.follow ? 60 : 30, len = spot.follow ? 15 : secs;
+      let start, why = '';
+      if (spot.follow === 'departure') start = TRAFFIC.AIR.takeoffIn(t0 + T, 8);                       // (its roll, lift-off and climb)
+      else if (spot.follow) start = t0 + T + track.findIndex((s) => Math.abs(s.trainer.z - L.rwy.z) < 5 && s.trainer.x < 1400 && s.trainer.x > 1100);   // (short final, the touch and go)
+      else [start, why] = best(spot, w / h);
+      if (spot.id === 'approach') {   // (an airliner just over the camera, down to the runway)
+        const i = track.findIndex((s) => s.at.some((p, k) => p && TRAFFIC.agents[k].r >= 20 && Math.abs(p.z - L.rwy.z) < 4 && p.y > 40 && p.x < 2330 && p.x > 2150));
+        if (i >= 0) start = t0 + T + i - 1;
+      }
+      follow = null; if (spot.pos) { roomCam.pos.copy(spot.pos); roomCam.look.copy(spot.look); }
+      // (a run-up, not drawn: the vehicles on their clocks, the ride's camera settled behind its aircraft)
+      const lead = 10; R.dt = 1 / 30; elapsed = start - lead;
+      if (spot.follow) { const o = followers[spot.follow]; o.userData.cam = null; for (const f of movers) f(elapsed, 0.03); roomCam.pos.copy(o.position).add(new THREE.Vector3(60, 30, 0)); roomCam.look.copy(o.position); follow = spot.follow; }
+      clipCover = true; for (let k = 0; k < lead * 30; k++) { frame(); if (k % 60 === 0) await nextTurn(); } clipCover = false;
+      R.dt = 1 / fps; const n = Math.round(len * fps), seg = `${spot.id}-${tag}`;
+      for (let i = 0; i < n; i++) {
+        frame();
+        const blob = await new Promise((r) => renderer.domElement.toBlob(r, 'image/jpeg', 0.95));
+        inFlight.push(post(`frame?seg=${seg}&i=${i}&fps=${fps}`, blob)); if (inFlight.length > 4) await inFlight.shift();
+      }
+      await Promise.all(inFlight.splice(0));
+      await post(`end?seg=${seg}&n=${n}`, String(why)); document.title = `REC ${seg}`;
+    }
+  }
+  await post('done', ''); document.title = 'RECORDED views';
 }
 addEventListener('resize', () => { fitCanvas(); ScrollTrigger.refresh(); });
 (function watchDensity() {

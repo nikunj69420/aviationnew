@@ -4061,14 +4061,15 @@ function simRig(cx, cz, label, stripe) {
   // the stair and the bridge to the door
   const steel = new THREE.MeshStandardMaterial({ color: 0x5b626b, roughness: 0.45, metalness: 0.7 });
   box(1.0, 0.08, 1.6, steel, 0.9, yCab + 0.0, 2.55, g);                              // the bridge, at the cab's floor
-  for (let i = 0; i < 9; i++) box(1.0, 0.05, 0.28, steel, 0.9, 0.24 + (i + 1) * (yCab - 0.24) / 10, 3.35 + i * 0.26, g);
+  for (let i = 0; i < 9; i++) box(1.0, 0.05, 0.28, steel, 0.9, (9 - i) * yCab / 10, 3.48 + i * 0.235, g);   // (down from the bridge to the floor)
   for (const sx of [0.42, 1.38]) {
     box(0.04, 0.04, 1.6, chrome, sx, yCab + 1.0, 2.55, g);
     // (the handrail along the stair's pitch: from the top step, z 3.35 at the cab's floor, down to the last, z 5.4)
-    const run = 2.08, rise = yCab - 0.24;
+    const run = 2.08, rise = yCab;
+    const beam = box(0.05, 0.2, Math.hypot(run, rise), steel, sx < 0.9 ? 0.38 : 1.42, rise / 2 - 0.09, 3.35 + run / 2, g); beam.rotation.x = Math.atan2(rise, run);   // (the stringers the treads sit on)
     const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, Math.hypot(run, rise), 8), chrome);
-    rail.position.set(sx, 0.24 + rise / 2 + 0.9, 3.35 + run / 2); rail.rotation.x = -Math.atan2(run, rise); g.add(rail);
-    for (const [z, y] of [[3.35, yCab], [3.35 + run, 0.24]]) box(0.04, 0.9, 0.04, chrome, sx, y + 0.45, z, g);
+    rail.position.set(sx, rise / 2 + 0.9, 3.35 + run / 2); rail.rotation.x = -Math.atan2(run, rise); g.add(rail);
+    for (const [z, y] of [[3.35, yCab], [3.35 + run, 0]]) box(0.04, 0.9, 0.04, chrome, sx, y + 0.45, z, g);
     for (const z of [1.8, 3.3]) box(0.04, 1.0, 0.04, chrome, sx, yCab + 0.5, z, g);
   }
   return g;
