@@ -2963,6 +2963,25 @@ function matSigOf(m) {
   let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619);
   return 'm' + (h >>> 0).toString(36);
 }
+/** matSig reads the pixels of the textures drawn here, and another graphics card or browser draws a line's edge a shade
+ *  differently: its fingerprint isn't the one the bake was made with, and that part (the desk, the wood, the floor) went
+ *  without its baked light. So those are found by data/bake_keys.json instead: what a material is, its pixels aside, and
+ *  which of the ones alike it is, in the order they were built. (After a new bake: window.__bakeKeys, on a machine where
+ *  everything matches by pixels, saved to that file.) */
+async function stableSigs(live, gl) {
+  const inBake = new Set(); gl.scene.traverse((n) => inBake.add(n.name));
+  const seen = new Set(), count = new Map(), rows = [];
+  for (const { material: m } of live) {
+    if (seen.has(m)) continue; seen.add(m);
+    const im = m.map?.image, t = m.map, what = im ? (im.src ? im.src.split('/').pop().split('?')[0] : 'drawn') : '';
+    const k = [m.type, m.name, m.color?.getHexString(), m.emissive?.getHexString(), m.emissiveIntensity, what, t ? [t.repeat.x, t.repeat.y, t.offset.x, t.offset.y, t.rotation].map((v) => +v.toFixed(3)).join(',') : '', m.emissiveMap ? 1 : 0, m.side].join('|');
+    const i = count.get(k) ?? 0; count.set(k, i + 1); rows.push([`${k}#${i}`, m]);
+  }
+  if (/[?&]debug\b/.test(location.search)) window.__bakeKeys = Object.fromEntries(rows.map(([k, m]) => [k, matSig(m)]));
+  if (rows.every(([, m]) => inBake.has(matSig(m)))) return;
+  const table = await fetch('data/bake_keys.json?v=6').then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  for (const [k, m] of rows) if (!inBake.has(matSig(m)) && inBake.has(table[k])) SIGS.set(m, table[k]);
+}
 // A two-sided surface (a partition wall is one plane, seen from both rooms) would share one patch of lightmap between
 // its faces, and the bake lights only the face it points at: the corridor would wear the room's light (the shadow of a
 // sign hung on the far side). So it's baked as two one-sided faces, the back one a millimetre behind, each with its own
@@ -3138,6 +3157,7 @@ async function loadBakedLobby() {
   } catch (e) { console.warn('baked lobby: keeping the live interior', e); return false; }
   lm.colorSpace = THREE.SRGBColorSpace; lm.channel = 1; lm.flipY = false; lm.anisotropy = MAX_ANISO;
   const live = lobbyStaticMeshes(), byKey = new Map();
+  await stableSigs(live, gl);
   for (const o of live) if (!byKey.has(matSig(o.material))) byKey.set(matSig(o.material), o.material);
   const made = new Map(), group = new THREE.Group();
   group.name = 'lobby-baked'; group.userData.dynamic = true; // keep its second UV set: no static merge

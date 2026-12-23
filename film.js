@@ -2,15 +2,16 @@
 // tools/encode_intro.sh), so a visit can start without building the whole city and airport on the visitor's machine.
 //   a: the descent from the loading screen's street map to the opening view, and a few seconds over it while an
 //      airliner takes off; played as it comes
-//   c: the fly-in, from the opening view to reception (60 fps), played when the visitor presses the button
+//   c: the fly-in, from the opening view to reception (60 fps), moved along by the scroll, either way (a keyframe every
+//      8 frames, so that any moment of it comes up at once: tools/quick_clips.py)
 // There can be a few takes (other airlines on the jets, the traffic elsewhere); a visit gets one at random, not the
 // one it had last time. video/intro.json lists them.
 //
 // createFilm({ after, small, portrait, onProgress }) -> {
 //   ready: Promise<manifest>      both clips can play through
 //   playDescent(): Promise<bool>  a starts; false if the browser won't play it (the fly-in's first frame stands in)
-//   playWalk(): Promise<bool>     c plays through
-//   walkTime(), walkEnded()       where c is (s), whether it's done
+//   follow(t)                     each frame of the way in: c goes to t (s), where the scroll is
+//   walkTime()                    where c is (s)
 //   update(shown)                 each frame: whether the film is the picture (it fades off where the 3D takes over)
 //   dropDescent()                 a let go of (at reception, where it's never shown again)
 //   remove()
@@ -68,23 +69,12 @@ export function createFilm({ after, small = false, portrait = false, onProgress 
   });
 
   let shownLast = null;
-  // (a fly-in whose stream stops coming in, now and then: nudged once; still stuck, the visit goes on to reception
-  // rather than holding on that frame. Not counted while the tab is in the background, where video pauses anyway)
-  let stuck = false;
-  function watchStall() {
-    let last = -1, still = 0, nudged = false;
-    const iv = setInterval(() => {
-      if (c.ended || c.paused || !c.src) { clearInterval(iv); return; }
-      if (document.visibilityState !== 'visible' || c.currentTime !== last) { last = c.currentTime; still = 0; return; }
-      still += 0.5;
-      if (!nudged && still >= 2.5) { nudged = true; still = 0; console.warn('film: the fly-in stalled; nudging it'); c.currentTime = c.currentTime + 0.001; c.play().catch(() => {}); }
-      else if (nudged && still >= 4) {
-        console.warn('film: the fly-in is stuck; on to reception');
-        clearInterval(iv); stuck = true; c.pause();
-        if (isFinite(c.duration)) c.currentTime = Math.max(0, c.duration - 0.05);   // (its last frame: reception, once it's here)
-      }
-    }, 500);
-  }
+  // following the scroll: forwards c plays, faster the further behind it is, so every frame of it is seen and it eases to
+  // a stop where the scroll does; backwards (which no browser plays), it's set there, one step at a time. A browser that
+  // won't play it (a battery saver) sets it both ways
+  let playing = false, sets = false, under = false, stuckAt = -1, stuckFor = 0, last = 0;
+  const halt = () => { if (playing) { playing = false; c.pause(); } };
+  function set(t) { if (!c.seeking && Math.abs(c.currentTime - t) > 0.012) c.currentTime = t; }
   return {
     ready,
     get take() { return man?.take; },
@@ -95,16 +85,20 @@ export function createFilm({ after, small = false, portrait = false, onProgress 
         a.style.opacity = '0'; return false;
       }
     },
-    async playWalk() {
-      if (!man) return false;
-      if (c.currentTime !== 0) { c.currentTime = 0; await once(c, 'seeked'); }
-      try { await c.play(); } catch (e) { return false; }
-      a.classList.add('is-gone'); setTimeout(() => a.pause(), 600);   // (c is under it, already moving: a fades off)
-      watchStall();
-      return true;
+    follow(t) {
+      if (!man || !(c.duration > 0)) return;
+      t = Math.max(0, Math.min(t, c.duration - 0.02));
+      if (t > 0.02 && !under) { under = true; a.classList.add('is-gone'); setTimeout(() => a.pause(), 600); }   // (c is under it, on the same view: a fades off)
+      const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000), d = t - c.currentTime; last = now;
+      // (a stream that has stopped coming in: after a few seconds, straight to where the scroll is)
+      stuckFor = d > 0.3 && c.currentTime === stuckAt && document.visibilityState === 'visible' ? stuckFor + dt : 0; stuckAt = c.currentTime;
+      if (stuckFor > 3) { stuckFor = 0; sets = true; console.warn('film: the fly-in stalled; set along instead'); }
+      if (d < 0.03 || sets) { halt(); if (sets || d < -0.03) set(t); return; }
+      const rate = Math.min(4, Math.max(0.25, Math.round(d * 5 * 4) / 4));
+      if (c.playbackRate !== rate) c.playbackRate = rate;
+      if (!playing) { playing = true; c.play()?.catch((e) => { if (e.name === 'NotAllowedError') sets = true; playing = false; }); }
     },
     walkTime() { return c.currentTime; },
-    walkEnded() { return c.ended || stuck; },
     update(shown) {
       if (shown !== shownLast) { shownLast = shown; wrap.classList.toggle('is-off', !shown); }
     },

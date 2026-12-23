@@ -3,7 +3,7 @@
 // so a visit plays the same walk at full quality on any device, without a stutter and without building anything.
 // The way back is the same frames reversed. video/rooms.json lists the clips:
 //   { v, fps, shapes: { '1440': [ids], '1080': [ids], p: [ids] }, dur: { A: s, ... } }
-// '1440' and '1080' are 16:9; 'p' is filmed upright (9:16), for phones held upright, where the camera inside the school
+// '1440' and '1080' are 16:9; 'p' is filmed upright (1:2), for phones held upright, where the camera inside the school
 // sees wider (main.js portraitFov); its R is reception itself, the view widening from the fly-in's.
 //
 // 'p720' is 'p' at two thirds the size, for phones whose screen it fills and for slow connections.
@@ -41,8 +41,10 @@ export function createClips({ before = null, note = () => () => {}, big = true, 
     if (big && man.shapes['1440'] && (W * d > 2100 || H * d > 1200)) return '1440';   // (big: not on a phone)
     return man.shapes['1080'] ? '1080' : null;
   };
+  /** the shape a room plays in: this screen's, or where it wasn't filmed that large, the next one down */
+  const shapeOf = (id) => { const s = shape(); return s === '1440' && !man.shapes['1440'].includes(id) ? '1080' : s; };
   const url = (id, dir, s) => `video/r${id}-${dir}-${s}.mp4?v=${man.v}`;
-  const has = (id, s = shape()) => !!(s && man.shapes[s]?.includes(id) && !failed.has(id));
+  const has = (id, s = man && shapeOf(id)) => !!(s && man.shapes[s]?.includes(id) && !failed.has(id));
 
   // (ahead of time: each clip's video made and left to load, preload=auto, the browser buffering as it sees fit. Not on
   // a phone or with data saver on: every video element waiting holds a decoder and its frames (and even preload=metadata
@@ -63,7 +65,7 @@ export function createClips({ before = null, note = () => () => {}, big = true, 
   }
   function warm(id) {
     if (!man) return;
-    const s = shape(), key = `${id}-in-${s}`;
+    const s = shapeOf(id), key = `${id}-in-${s}`;
     if (!has(id, s)) return;
     let v = els.get(key);
     if (!v) { v = video(url(id, 'in', s)); els.set(key, v); }
@@ -81,7 +83,7 @@ export function createClips({ before = null, note = () => () => {}, big = true, 
   /** plays one clip from its start; resolves true when it has played through (it stays, on its last frame) */
   async function play(id, dir, { fade = false, rate = 1, onShown = () => {} } = {}) {
     await ready;
-    const s = shape();
+    const s = man && shapeOf(id);
     if (!has(id, s)) return false;
     const key = `${id}-${dir}-${s}`;
     let v = els.get(key);

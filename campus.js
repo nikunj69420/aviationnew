@@ -1,7 +1,7 @@
 // The campus directory, after AviationSpot360_Virtual_Aviation_Academy_Blueprint.pdf (v1.0, December 2026): four
 // floors, each a division, each room with a code (G-01, F1-08 ...), a name and what it holds. academy.js reads it
 // for the door signs, main.js for the visits, the reception chooser and the floor directory, and for the room pages
-// of the rooms that have no hand-written page in index.html (those are made from `info` and `points` here).
+// of the rooms that have no hand-written page in index.html (their text: rooms-text.js).
 //
 // id: the room's id in the site. The rooms that were here before keep theirs (A, B, D, S, C); the blueprint's
 //     rooms that share one of them say so (F1-02 is the same classroom as F1-01: `same: 'D'`).
@@ -9,6 +9,8 @@
 //     their page opens at the door.
 // status: what's true of the service today, shown on its page (the blueprint asks for it: section 10).
 //     'live' (offered now), 'enquire' (details on enquiry), 'planned' (coming soon).
+
+import { TEXT } from './rooms-text.js';
 
 /** where enquiries go (the Help & Support Centre's form sends to it): left empty until there's an address */
 export const CONTACT = { email: '', phone: '' };
@@ -178,49 +180,36 @@ export const floorOf = (id) => roomById(id)?.floor;
 const STATUS = { live: 'Available now', enquire: 'Details on enquiry', planned: 'Coming soon' };
 const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** the page of a room that has none written by hand: the blueprint's room-page structure (overview, what you'll
- *  find, service details, FAQs, enquire), its status said plainly */
+/** a page's text (rooms-text.js) as HTML: each heading with its paragraphs, one after another down one column */
+const row = (list) => `<dl class="rp-rows">${list.map(([t, d]) => `<div><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join('')}</dl>`;
+const block = (b) => (typeof b === 'string' ? `<p>${esc(b)}</p>` : b.rows ? row(b.rows) : b.time ? `<ol class="rp-timeline">${b.time.map(([t, d]) => `<li><strong>${esc(t)}</strong><span>${esc(d)}</span></li>`).join('')}</ol>` : `<blockquote>${esc(b.quote)}</blockquote>`);
+const sections = (body) => (body ?? []).map(([h, ...bs]) => `<h2>${esc(h)}</h2>${bs.map(block).join('')}`).join('');
+
+/** the page of a room that has none written by hand: its text, what the service is and isn't, and how to ask about it */
 export function roomPageHTML(r) {
   if (r.page) return ownPageHTML(r);
-  const fl = FLOORS_INFO.find((f) => f.key === r.floor), codes = (r.codes ?? ROOMS.filter((q) => q.id === r.id).map((q) => q.code)).join(' · ');
-  const parts = (r.parts || []).map((p) => `
-        <h3 class="rp-part__title"><span>${esc(p.code)}</span> ${esc(p.name)}${p.status === 'planned' && r.status !== 'planned' ? ' <em class="rp-soon">Coming soon</em>' : ''}</h3>
-        <p>${esc(p.info)}</p>
-        ${p.points ? `<ul class="rp-cards">${p.points.map((t) => `<li><strong>${esc(t)}</strong></li>`).join('')}</ul>` : ''}
-        ${p.note ? `<p class="rp-note">${esc(p.note)}</p>` : ''}`).join('');
-  const points = (r.points || []).map((p) => `<li><strong>${esc(p)}</strong></li>`).join('');
-  const sim = r.sim ? '<p class="rp-note">We say clearly, for each service, whether it is online preparation, simulator familiarisation, actual simulator training or approved type-rating training, who provides it, where, and what is included.</p>' : '';
-  const faqs = [
-    ['Is this available now?', r.status === 'live' ? 'Yes. Ask us for the current batches and dates.' : r.status === 'planned' ? 'Not yet: it is planned, and this page will say when it opens.' : 'Ask us: the format, dates, fees and inclusions are shared on enquiry.'],
-    ['Who delivers it?', 'We say on enquiry whether it is delivered by AviationSpot360 directly or through a partner, and what each is responsible for.'],
-    ['Does it guarantee a job, a selection or a licence?', 'No. We help you prepare; no one can promise a job, a cadet selection, an admission or an examination result.'],
-  ];
+  const t = TEXT[r.id] ?? {}, fl = FLOORS_INFO.find((f) => f.key === r.floor);
+  const now = r.status === 'live' ? '' : r.status === 'planned' ? 'This room is planned, and this page will say when it opens. ' : 'Dates, duration, inclusions and fees are shared when you enquire. ';
+  const good = [t.good && !(r.status === 'enquire' && /when you enquire/.test(t.good)) ? now + t.good : t.good ?? now].join('').trim();
   return `
       <div class="rp-hero rp-hero--plain" data-hero="${esc(r.id)}">
         <div class="rp-hero__text">
-          <p class="rp-eyebrow">${esc(fl.label)} · ${esc(codes)}${r.group ? ' · ' + esc(r.group) : ''}</p>
-          <h1 tabindex="-1" class="rp-title">${esc(r.name)}</h1>
-          <p class="rp-lede">${esc(r.info)}</p>
+          <p class="rp-eyebrow">${esc(fl.label)} · ${esc(r.name)}</p>
+          <h1 tabindex="-1" class="rp-title">${esc(t.title ?? r.name)}</h1>
+          <p class="rp-lede">${esc(t.lede ?? r.info)}</p>
           <p class="rp-status rp-status--${r.status}">${STATUS[r.status]}</p>
         </div>
       </div>
       <div class="rp-body">
-        ${r.help ? helpHTML() : ''}
-        ${parts ? `<h2>What’s inside</h2><div class="rp-parts">${parts}</div>` : ''}
-        ${points ? `<h2>What you’ll find here</h2><ul class="rp-cards">${points}</ul>` : ''}
-        ${r.note ? `<p class="rp-note">${esc(r.note)}</p>` : ''}${sim}
-        <h2>Course and service details</h2>
-        <p>Eligibility, scope, duration, inclusions and how it is delivered${r.status === 'planned' ? ' will be published here when it opens' : ' are shared when you enquire, for the batch or service you’re interested in'}.</p>
-        <h2>Questions</h2>
-        <dl class="rp-faq">${faqs.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join('')}</dl>
-        ${r.help ? '' : `<p><button type="button" class="rp-enquire" data-enquire="${esc(r.code)} ${esc(r.name)}">Enquire about ${esc(r.name)}</button></p>`}
+        ${sections(t.body)}
+        ${good ? `<h2>Good to know</h2><p>${esc(good)}</p>` : ''}
+        ${r.help ? helpHTML() : `<p class="rp-act"><button type="button" class="rp-enquire" data-enquire="${esc(r.code)} ${esc(r.name)}">Ask us about this</button></p>`}
       </div>`;
 }
 /** the pages of the Careers room and the Sponsors & Partners room: who or what we're looking for, then a form */
 function ownPageHTML(r) {
   const fl = FLOORS_INFO.find((f) => f.key === r.floor), jobs = r.page === 'careers';
-  const cards = (list) => `<ul class="rp-cards">${list.map(([t, d]) => `<li><strong>${esc(t)}</strong>${esc(d)}</li>`).join('')}</ul>`;
-  const list = (items, none) => (items.length ? cards(items.map((o) => [o.title ?? o.name, o.info])) : `<p>${none}</p>`);
+  const list = (items, none) => (items.length ? row(items.map((o) => [o.title ?? o.name, o.info])) : `<p>${none}</p>`);
   const options = (jobs ? CAREER_AREAS : SPONSOR_WAYS).map(([t]) => `<option>${esc(t)}</option>`).join('') + (jobs ? '<option>Something else</option>' : '<option>Not sure yet</option>');
   const faqs = jobs ? [
     ['There’s no opening for what I do. Should I still write?', 'Yes. Tell us what you do and we’ll have your details when something fits.'],
@@ -234,17 +223,20 @@ function ownPageHTML(r) {
   return `
       <div class="rp-hero rp-hero--plain" data-hero="${esc(r.id)}">
         <div class="rp-hero__text">
-          <p class="rp-eyebrow">${esc(fl.label)} · ${esc(r.code)}</p>
+          <p class="rp-eyebrow">${esc(fl.label)} · ${esc(r.name)}</p>
           <h1 tabindex="-1" class="rp-title">${jobs ? 'Work with us' : 'Stand behind the next generation of pilots'}</h1>
           <p class="rp-lede">${esc(r.info)}</p>
         </div>
       </div>
       <div class="rp-body">
+        ${sections(TEXT[r.id]?.body)}
         <h2>${jobs ? 'Where you could fit in' : 'Ways to support us'}</h2>
-        ${cards(jobs ? CAREER_AREAS : SPONSOR_WAYS)}
+        ${row((jobs ? CAREER_AREAS : SPONSOR_WAYS).map(([t, d]) => [t, d]))}
         <h2>${jobs ? 'Current openings' : 'Our supporters'}</h2>
         ${jobs ? list(OPENINGS, 'No openings are listed right now. You’re welcome to introduce yourself all the same.')
     : list(PARTNERS, 'This wall is waiting for its first names. Yours could be one of them.')}
+        <h2>Questions</h2>
+        ${row(faqs)}
         <h2>${jobs ? 'Introduce yourself' : 'Come forward'}</h2>
         ${enquiryForm(jobs ? 'Careers' : 'Sponsorship', `
           <label>${jobs ? 'I’d like to work in' : 'I’d like to help with'}<select name="service">${options}</select></label>
@@ -253,8 +245,6 @@ function ownPageHTML(r) {
           <label>Email or phone<input name="contact" autocomplete="email" required></label>
           ${jobs ? '<label>Your experience, in a line or two<textarea name="experience" rows="3"></textarea></label>' : ''}
           <label>${jobs ? 'Why AviationSpot360?' : 'What you have in mind'}<textarea name="message" rows="4"></textarea></label>`, jobs ? 'Send introduction' : 'Send message')}
-        <h2>Questions</h2>
-        <dl class="rp-faq">${faqs.map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join('')}</dl>
       </div>`;
 }
 /** an enquiry form: main.js opens an email to CONTACT with what was filled in; shut until there's an address */
@@ -268,7 +258,7 @@ function enquiryForm(kind, fields, button) {
 function helpHTML() {
   const has = CONTACT.email || CONTACT.phone;
   return `
-        <h2>Enquire or enrol</h2>
+        <h2>Ask us anything</h2>
         <form class="rp-form" data-enquiry-form>
           <label>What it’s about<select name="service">${ROOMS.filter((r, i, a) => a.findIndex((q) => q.id === r.id && q.code === r.code) === i && !r.help).map((r) => `<option>${esc(r.code)} ${esc(r.name)}</option>`).join('')}<option>Something else</option></select></label>
           <label>Your name<input name="name" autocomplete="name" required></label>

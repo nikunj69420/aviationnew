@@ -274,11 +274,7 @@ export function initPages(pageEl, gsap) {
     img.src = fig.dataset.photo;
   }
 
-  // ---- the read below the hero: blocks rise into place as they come into view; the route fills as you read
-  const blocks = [...pageEl.querySelectorAll('.rp-body > *, .rp-cards li, .rp-stats > div, .rp-timeline li')];
-  for (const b of blocks) b.classList.add('rp-reveal');
-  const io = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } },
-    { root: pageEl, rootMargin: '0px 0px -8% 0px', threshold: 0.12 });
+  // ---- the read below the hero: the text is there from the start (nothing waits to be scrolled to); the route fills
   const fill = pageEl.querySelector('.rp-route__fill');
   const onScroll = () => {
     const max = pageEl.scrollHeight - pageEl.clientHeight;
@@ -292,7 +288,6 @@ export function initPages(pageEl, gsap) {
     /** the camera has reached the screen: run this page's film from its first frame, start its live loops */
     play(id) {
       onScroll();
-      for (const b of pageEl.querySelectorAll(`section[data-page="${id}"] .rp-reveal`)) { if (reduced) b.classList.add('is-in'); else io.observe(b); }
       if (!films[id]) return;
       films[id].progress(0);
       if (reduced) { films[id].progress(1); return; }
@@ -303,7 +298,6 @@ export function initPages(pageEl, gsap) {
     reset(id) {
       films[id]?.pause().progress(0);
       for (const l of loops[id] ?? []) l.pause(0);
-      for (const b of pageEl.querySelectorAll(`section[data-page="${id}"] .rp-reveal`)) { b.classList.remove('is-in'); io.unobserve(b); }
       fill.style.transform = 'scaleY(0)';
     },
   };

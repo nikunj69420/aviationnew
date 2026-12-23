@@ -86,6 +86,7 @@ const flyU = (() => {
     return (2 * s3 - 3 * s2 + 1) * U[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * U[i + 1] + (s3 - s2) * h * m[i + 1];
   };
 })();
+if (FILM_WANTED) document.documentElement.classList.add('has-film');   // (a shorter scroll: style.css)
 if (FILM_WANTED) for (const b of document.querySelectorAll('[data-go="overview"], [data-go="school"]')) b.remove();
 // the passenger terminal is built in code (terminal_new.js); ?terminal=old brings back the earlier terminal2 model
 const TERMINAL_NEW = new URLSearchParams(location.search).get('terminal') !== 'old';
@@ -255,7 +256,8 @@ const nextTurn = () => new Promise((r) => { const ch = new MessageChannel(); ch.
 // (and with the school loaded first, the rest of the world, built while the visitor is inside, waits while a walk
 // through the school plays: its building in between frames made the walk stutter)
 let WORLD_BEHIND = false;
-const quiet = () => FLYING || ((WORLD_BEHIND || CLIP_VISIT) && mode === 'moving');
+let calmUntil = 0;   // (just arrived at reception: a door is about to be pressed)
+const quiet = () => FLYING || performance.now() < calmUntil || ((WORLD_BEHIND || CLIP_VISIT) && mode === 'moving');
 const flyGate = () => new Promise((r) => { const w = () => (quiet() ? setTimeout(w, 150) : r()); w(); });
 const breathe = () => (quiet() ? flyGate() : nextTurn());
 // (a frame where there is one; a covered window may get none, so never more than 60 ms)
@@ -1198,9 +1200,11 @@ function loadWorld() {
   .catch((e) => { console.error(e); streets?.progress(1); }));
 }
 // a room's own URL (#founder, #team, #dgca-classes, #self-study, #airside) goes straight there
+// (the address the visitor came with, once: a room they've since opened themselves puts its own there)
+let cameTo = location.hash;
 function deepLink() {
-  const deep = Object.entries(SLUG).find(([, v]) => '#' + v === location.hash)?.[0];
-  if (deep) setTimeout(() => goTo(deep), 600);
+  const deep = Object.entries(SLUG).find(([, v]) => '#' + v === cameTo)?.[0]; cameTo = '';
+  if (deep) setTimeout(() => { if (mode === 'walk') goTo(deep); }, 600);
 }
 if (FILM_WANTED) {
   FILM = createFilm({ after: canvas, small: FILM_SHAPE.small, portrait: FILM_SHAPE.portrait, onProgress: (f) => streets?.progress(f) });
@@ -1209,7 +1213,7 @@ if (FILM_WANTED) {
     // the 3D behind the film, once its descent is over (the school and the airfield only: LITE); a light device with
     // the visits filmed: none at all
     if (NO3D) CLIPS.ready.then((ok) => { if (!ok) load3D(); });
-    else setTimeout(load3D, 1200);
+    else setTimeout(() => flyGate().then(load3D), 1200);   // (its steps are long ones: not while the way in is scrolled)
   }).catch((e) => {
     console.warn('film: the live scene instead', e);
     FILM?.remove(); FILM = null; FILM_LIVE = false;
@@ -1543,31 +1547,32 @@ async function filmHandOver() {
   FILM_LIVE = true;
   loader.classList.add('is-handing');
   const playing = await FILM.playDescent();
-  // (the opening view's cue is a button now: it flies in, the film's walk played through; there's no scrolling)
+  // (the way in follows the scroll; the cue can be pressed too, and scrolls it all the way)
   const cue = introEl?.querySelector('.intro__cue');
   if (cue) {
     cue.removeAttribute('aria-hidden');
-    cue.innerHTML = '<button type="button" class="intro__go" id="flyIn"><span>Fly in to the school</span><span class="intro__go-arrow" aria-hidden="true"></span></button>';
+    cue.innerHTML = '<button type="button" class="intro__go" id="flyIn"><span>Scroll to fly in</span><span class="intro__go-arrow" aria-hidden="true"></span></button>';
     cue.querySelector('button').addEventListener('click', flyIn);
   }
   const done = () => { streets?.stop(); loader.classList.add('is-done'); };
-  if (!playing || !streets) { done(); playIntro(); return; }
+  const open = () => { playIntro(); flyMoved = performance.now(); if (!ARRIVED && mode === 'walk') lenis.start(); };   // (and the scroll with it)
+  if (!playing || !streets) { done(); open(); return; }
   const st = { f: 1 }, tl = gsap.timeline();
   tl.to(st, { f: 0, duration: 2.0, ease: 'sine.inOut', onUpdate: () => streets.setFade(st.f) }, 0)
     .to(cv, { opacity: 0, duration: 2.3, ease: 'sine.inOut' }, 1.5)
-    .call(playIntro, null, 6.3)
+    .call(open, null, 6.3)
     .call(done, null, man.descent);
   await tl;
 }
-/** the fly-in: the film's walk from the opening view to reception, played through (the 3D follows it, unseen, and
- *  takes the picture over for its last steps, as it did on the scroll) */
+/** the fly-in without scrolling it yourself (the cue pressed, or a room picked from Explore): the page scrolls down it at
+ *  the film's own pace, from wherever it is */
 function flyIn() {
-  if (FLYING || ARRIVED || !FILM_LIVE || mode !== 'walk') return;
-  FLYING = true;   // (the 3D's loading behind the film waits from now: flyGate)
-  // (the video starts once the page is idle: a step of that loading already under way finishes first)
-  const idle = (r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 350 }) : setTimeout(r, 120));
-  new Promise(idle).then(() => FILM.playWalk()).then((ok) => { if (!ok) { FLYING = false; state.p = smoothP = 1; } });   // (refused: straight there)
+  if (ARRIVED || !FILM_LIVE || mode !== 'walk') return;
+  lenis.start();
+  lenis.scrollTo(document.documentElement.scrollHeight - innerHeight, { duration: REDUCED ? 0.4 : Math.max(0.6, FLY_DUR * (1 - scrollP())), easing: (t) => t, lock: true });
 }
+/** how far down the way in the page is scrolled, 0 to 1 */
+const scrollP = () => clamp01(window.scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight));
 /** with the film: the 3D's first full frame paid behind it (no descent of its own: it's met at reception) */
 async function quietHandOver() {
   LAMPS?.setOn(1);
@@ -4214,9 +4219,9 @@ const COURSES = {
 };
 // airside's card (the rooms have pages instead)
 const CARDS = {
-  C: { eyebrow: 'Door C · Airside', title: 'Flight-training discovery',
-    lede: 'Step airside and explore where you could fly next: flight training organisations and partner schools in different countries, side by side.',
-    points: ['FTOs by country and location, including partner schools', 'Training programmes and licence pathways offered', 'Facilities and fleet information where verified', 'Entry requirements, indicative duration and costs'],
+  C: { eyebrow: 'Door C · Airside', title: 'Out on the airfield',
+    lede: 'Step out onto the airfield: the apron, taxiways, runway, hangars and tower. Watch the traffic move, then explore flight training organisations in different countries upstairs, side by side.',
+    points: ['Choose a viewpoint, or ride along with an aircraft', 'Point at a building to see what it does', 'Flight Training Abroad and the FTO Directory are on the third floor'],
     // world positions: where to fly the camera, what to look at
     views: [
       { label: 'School ramp', still: 'ramp', pos: null, look: null },
@@ -4266,11 +4271,17 @@ function endVisit() { showSkip(false); if (screenFaces[activeRoom]) screenFaces[
 
 async function enterRoom(id) {
   if (mode !== 'walk') return;
-  if (CLIPS?.has(id) && (id !== 'C' || NO3D)) return clipVisit(id);
+  const live = READY3D && academy && !NO3D, campus = !ROOMS[id] && id !== 'C';
+  // (filmed: every room, smoother than the live walk on most computers; on a very large screen, which would show the film's 1080
+  //  lines, the later rooms are walked live once the 3D is there; airside until its airfield is there)
+  if (CLIPS?.has(id) && (campus ? !live || CLIPS.shape() !== '1440' : id !== 'C' || NO3D || (FILM_LIVE && !READY3D))) {
+    if (campus) ensurePage(id);
+    if (!NO3D && !READY3D) flyGate().then(load3D);   // (after the walk)
+    return clipVisit(id);
+  }
   if (NO3D && id === 'C') return airsideStills();
-  if (NO3D) return enterCampus(id, true);   // (a phone, the room not filmed: its page straight away, no 3D loaded for it)
-  if (FILM_LIVE && !READY3D && id === 'C' && CLIPS?.has('C')) { load3D(); return clipVisit('C'); }   // (airside's film now; the live airfield takes over once it's built: airsideLive)
-  if (FILM_LIVE && !READY3D && roomById(id) && id !== 'C') { load3D(); return enterCampus(id, true); }   // (the 3D still loading behind the film: no waiting at the door, its page straight away)
+  if (NO3D) return enterCampus(id, true);   // (its film wouldn't load: its page straight away)
+  if (FILM_LIVE && !READY3D && roomById(id) && id !== 'C') { load3D(); return enterCampus(id, true); }
   if (FILM_LIVE && !READY3D) return filmRoom(id);
   if (!academy) return;
   if (id === 'C' && LITE && !OUTSIDE_WARMED) return CLIPS?.has('C') ? clipVisit('C') : filmRoom('C', warmOutside());
@@ -4917,7 +4928,7 @@ gsap.ticker.lagSmoothing(0);
 const state = { p: 0 };
 ScrollTrigger.create({
   trigger: '#story', start: 'top top', end: 'bottom bottom', scrub: 1.2,
-  onUpdate: (self) => { if (!FILM_WANTED) state.p = self.progress; },   // (with the film, the fly-in button sets it)
+  onUpdate: (self) => { if (!FILM_WANTED) state.p = self.progress; },   // (with the film, the film sets it: frame)
 });
 const dbg = document.getElementById('debug');
 if (DEBUG) {
@@ -4936,6 +4947,8 @@ if (DEBUG) {
       return `${t.buildings.length} buildings, ${t.roads.length} streets, ${t.water.length} lakes, ${TOWN_TREES.length} trees, ${(body.length / 1024) | 0} KB`;
     },
     get airsideLive() { return LIVE_AIRSIDE && !clipCover && mode === 'room'; },
+    get ready3d() { return READY3D && !sceneHidden; },
+    filmRooms: (o) => recordWalks(o).catch((e) => { console.error(e); document.title = 'REC FAILED ' + e; }),
     filmViews: (o) => recordViews(o).catch((e) => { console.error(e); document.title = 'REC FAILED ' + e; }),
     bakeWindows, get indoors() { return indoors; },
     streetNet,                                                                     // the loading map's data, live                                                   // jump the traffic's clock (s)
@@ -4945,7 +4958,7 @@ if (DEBUG) {
 // ---------------------------------------------------------------- frame loop
 const clock = new THREE.Clock();
 const camPos = new THREE.Vector3(), camTgt = new THREE.Vector3(), local = new THREE.Vector3(), _right = new THREE.Vector3();
-let smoothP = 0, elapsed = 0, entranceOpen = 0, exitOpen = 0, camInit = false;
+let flyMoved = 0, smoothP = 0, elapsed = 0, entranceOpen = 0, exitOpen = 0, camInit = false;
 const sPos = new THREE.Vector3(), sTgt = new THREE.Vector3();
 let interiorHidden = false, ACAD_INTERIOR = null, frameNo = 0;
 const _shLast = new THREE.Vector3(), _shC = new THREE.Vector3(), _shT = new THREE.Vector3(), _shX = new THREE.Vector3(), _shY = new THREE.Vector3();   // (the shadow box's centre)
@@ -5225,10 +5238,19 @@ function frame() {
   const dt = REC ? REC.dt : Math.min(clock.getDelta(), 0.05);   // (recording: exactly one frame of time each)
   elapsed += dt;
   smoothP = REC ? state.p : smoothP + (state.p - smoothP) * Math.min(1, dt * 4.5);
-  if (FLYING) {   // (flying in: the walk is where the film is)
+  if (FILM_LIVE && !ARRIVED && mode === 'walk') {   // (flying in: the film goes where the scroll is, the walk is where the film is)
+    const p = scrollP(), t0 = FILM.walkTime();
+    FILM.follow(p * FLY_DUR);
     const t = FILM.walkTime();
+    if (flyMoved && (t !== t0 || Math.abs(p * FLY_DUR - t) > 0.05)) flyMoved = performance.now();
+    // (the 3D's loading behind the film waits, its steps would show in the scroll: from when the scroll opens to reception,
+    //  unless nothing has moved for a while: flyGate)
+    FLYING = flyMoved > 0 && performance.now() - flyMoved < 8000;
     FLY_U = flyU(t); smoothP = state.p = FLY_U;
-    if (t >= FLY_DUR - 0.02 || FILM.walkEnded()) { FLYING = false; FLY_U = null; smoothP = state.p = 1; }
+    if (p > 0.995 && t >= FLY_DUR - 0.06) { FLYING = false; FLY_U = null; smoothP = state.p = 1; calmUntil = performance.now() + 5000; }
+  } else if (FLYING) {   // (a door pressed in the last moment of the landing: it's over all the same, the loading may go on)
+    FLYING = false;
+    if (ARRIVED) { FLY_U = null; smoothP = state.p = 1; }
   }
   if (introShown) { const f = 1 - THREE.MathUtils.smoothstep(smoothP, 0.004, 0.04); if (introEl.style.opacity !== String(f)) introEl.style.opacity = String(f); }
   if (mode === 'walk' && posCurve) {
@@ -5479,6 +5501,45 @@ async function recordRooms() {
   await Promise.all(inFlight);
   await fetch(`${R.sink}/done?take=${R.tag}`, { method: 'POST', body: JSON.stringify({ clips: counts, fps: R.rfps, w: R.w, h: R.h, pw: R.pw, ph: R.ph }) });
   document.title = `RECORDED ${R.tag}`;
+}
+/** __dbg.filmRooms({ ids, shape }) (?debug, at reception, the 3D there): films the walks into the campus rooms, at the
+ *  pace the site plays them (pace), for where there's no 3D to walk in (clips.js; tools/film_rooms.py receives and
+ *  encodes them). A hundred and twentieth of a second a step, only the steps used: every second one makes the way in,
+ *  every third the way back, reversed. The lift's ride is left out (`cut`: the step it's left out at) */
+async function recordWalks({ ids = '', shape = '', sink = 'http://localhost:5181' } = {}) {
+  const R = REC = { take: 1, tag: 'rooms', rooms: true, w: 1920, h: 1080, dt: 1 / 120, sink }, inFlight = [];
+  renderer.setAnimationLoop(null);
+  const post = async (path, body) => { for (let k = 0; ; k++) try { return await fetch(`${R.sink}/${path}`, { method: 'POST', body }); } catch (e) { if (k > 8) throw e; await new Promise((r) => setTimeout(r, 200 + 300 * k)); } };
+  const list = ids.split(',').filter((id) => campusPlan(id));
+  for (const id of list) for (const [tag, w, h] of [['l', 1920, 1080], ['p', 1080, 2160]]) {
+    if (shape && shape !== tag) continue;
+    R.w = w; R.h = h; fitCanvas();
+    // at reception, everything a visit moves as it was, settled
+    roomTl?.kill(); mode = 'walk'; activeRoom = null; roomTl = null; FLY_U = null; follow = null; diving = false; state.p = 1;
+    Object.assign(academy.lift.state, { y: 0, openG: 0, openF: 0, open2: 0, open3: 0, callG: 0, callF: 0, blink: 0 });
+    for (const d of Object.values(academy.DOORS)) d.open = 0;
+    closePage(); html.classList.remove('in-room'); camInit = false;
+    R.dt = 1 / 30; for (let k = 0; k < 90; k++) { frame(); if (k % 30 === 0) await nextTurn(); } R.dt = 1 / 120;
+    startVisit(id);
+    const tl = roomTl = buildVisit(id, campusPlan(id)), cut = tl.data?.cut, rate = cut ? PACE.up : PACE.in, step = rate / 120, end = tl.duration() - 0.002;
+    tl.pause(0);
+    const seg = `${id}-${tag}`; let t = 0, j = 0, cutAt = -1;
+    for (; t < end; j++, t += step) {
+      if (cut && cutAt < 0 && t >= cut[0]) {   // (through the ride, unfilmed: the doors, the car, the display as they'd be)
+        for (let q = cut[0]; q < cut[1]; q += 0.1) tl.seek(q, false);
+        t = cut[1]; cutAt = j;
+      }
+      tl.seek(t, false);
+      if (j % 2 && j % 3) { elapsed += R.dt; continue; }
+      frame();
+      const blob = await new Promise((r) => renderer.domElement.toBlob(r, 'image/jpeg', 0.94));
+      inFlight.push(post(`frame?seg=${seg}&i=${j}`, blob)); if (inFlight.length > 4) await inFlight.shift();
+    }
+    await Promise.all(inFlight.splice(0));
+    document.title = `REC ${seg}`;
+    await post(`end?seg=${seg}&n=${j}&cut=${cutAt}`, '');   // (answered once it's encoded: one thing at a time)
+  }
+  await post('done', ''); document.title = 'RECORDED rooms';
 }
 /** __dbg.filmViews() (?debug, once the live airfield is there): films airside's viewpoints and its two rides, the traffic moving, as loops for where the live airfield
  *  isn't there (video/views; tools/film_views.py receives, cuts and encodes them). Each viewpoint is filmed while the

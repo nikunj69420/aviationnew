@@ -47,6 +47,7 @@ html.lenis-stopped { overflow: hidden; }   /* (stopped means stopped: a touch sc
 #story { position: relative; z-index: 1; }
 .shot { height: 100vh; }
 .shot:last-child { height: 100vh; }
+.has-film .shot { height: 60vh; }   /* (the filmed way in: about three screens of scroll) */
 
 .loader { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: var(--navy);
           transition: opacity .8s ease, visibility .8s; }
@@ -314,13 +315,8 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
   filter: drop-shadow(0 0 8px rgba(76,195,242,.8)); }
 .rp-plane path { fill: #fff; }
 
-/* the read below the hero: blocks rise into place as they come into view */
-.rp-body .rp-reveal { opacity: 0; transform: translateY(26px); filter: blur(6px);
-  transition: opacity .9s cubic-bezier(.16, 1, .3, 1), transform .9s cubic-bezier(.16, 1, .3, 1), filter .9s cubic-bezier(.16, 1, .3, 1); }
-.rp-body .rp-reveal.is-in { opacity: 1; transform: none; filter: none; }
 @media (prefers-reduced-motion: reduce) {
   .rp-hero::before { animation: none; }
-  .rp-body .rp-reveal { opacity: 1; transform: none; filter: none; transition: none; }
 }
 
 /* ================================================================ the opening screen's overlay
@@ -353,7 +349,7 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 @keyframes intro-rabbit { 0% { opacity: .16; } 5% { opacity: 1; transform: scale(1.35); } 16% { opacity: .16; transform: none; } 100% { opacity: .16; } }
 .intro__label { font: 700 11px/1 var(--text); letter-spacing: .26em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 10px rgba(0,0,0,.5); }
 .in-room .intro { display: none; }
-/* the fly-in button (with the film: it takes the place of the scroll cue) */
+/* the scroll cue (with the film: it can be pressed too, and flies in by itself) */
 .intro__go { pointer-events: auto; display: inline-flex; align-items: center; gap: 14px; padding: 15px 22px 15px 28px; border-radius: 999px; cursor: pointer;
   font: 700 12px/1 var(--text); letter-spacing: .24em; text-transform: uppercase; color: #fff;
   background: rgba(10, 22, 52, .42); border: 1px solid rgba(255,255,255,.38); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
@@ -361,8 +357,8 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 .intro__go:hover, .intro__go:focus-visible { background: rgba(95, 208, 255, .28); border-color: rgba(127, 216, 255, .9); transform: translateY(-2px); outline: none; }
 .intro__go-arrow { position: relative; width: 26px; height: 26px; border-radius: 50%; background: #5fd0ff; flex: none; }
 .intro__go-arrow::after { content: ''; position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; border: solid #0a1634; border-width: 2px 2px 0 0;
-  transform: translate(-65%, -50%) rotate(45deg); animation: intro-go 1.6s ease-in-out infinite; }
-@keyframes intro-go { 0%, 100% { margin-left: 0; } 50% { margin-left: 3px; } }
+  transform: translate(-50%, -65%) rotate(135deg); animation: intro-go 1.6s ease-in-out infinite; }
+@keyframes intro-go { 0%, 100% { margin-top: 0; } 50% { margin-top: 4px; } }
 @media (prefers-reduced-motion: reduce) { .intro__go-arrow::after { animation: none; } }
 @media (max-width: 700px) {
   .intro__copy { top: auto; bottom: 120px; transform: none; }
@@ -372,9 +368,9 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 
 /* ================================================================ room pages: the read
    One navy, one text colour, one accent (cyan). Sentence-case labels instead of tracked capitals and mono pills;
-   no stripes on the headings; quiet rules instead of boxed cards. Below the hero the read is two columns on a wide
-   screen: each heading on the left, its text on the right at a comfortable measure (about 65 characters), and the
-   lists, figures and quotes spanning both, so the page changes pace as you go down it. */
+   no stripes on the headings; quiet rules instead of boxed cards. Below the hero the read is one column, from the hero's
+   left edge: a heading, its paragraphs, the next heading, the same steps between them all the way down (the end of
+   this file). */
 .room-page { --ink: #eef3ff; --ink-2: rgba(238,243,255,.78); --ink-3: rgba(238,243,255,.66); --accent: #4cc3f2; --rule: rgba(255,255,255,.14); }
 
 /* the bar: a solid strip, the back control a plain button with a hit area of 44 px */
@@ -435,15 +431,6 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 /* the route down the page: quieter */
 .rp-route { width: 1px; background: rgba(255,255,255,.06); }
 
-@media (min-width: 980px) {
-  .rp-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); column-gap: 64px; align-items: start; }
-  .rp-body > * { grid-column: 2; }
-  .rp-body > h2 { grid-column: 1; margin-top: 56px; }
-  .rp-body > h2 + * { margin-top: 62px; }
-  .rp-body > h2:first-child, .rp-body > h2:first-child + * { margin-top: 0; }
-  .rp-body > .rp-stats, .rp-body > .rp-cards, .rp-body > blockquote { grid-column: 1 / -1; }
-  .rp-body > h2 + .rp-cards { grid-column: 2; }
-}
 /* the hero's title sized to its column (six-word titles hold to three or four lines on a laptop) */
 .room-page .rp-title { font-size: clamp(38px, 4.4vw, 68px); line-height: 1.02; }
 .rp-hero { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
@@ -453,7 +440,6 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 .rp-photo[hidden] { display: none; }
 .rp-photo img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; background: rgba(255,255,255,.04); }
 .rp-photo figcaption { margin-top: 10px; font-size: 14px; color: var(--ink-3); }
-@media (min-width: 980px) { .rp-body > .rp-photo { grid-column: 1 / -1; } }
 
 /* the loading screen's read-out: the logo, one line, twelve runway edge lights that come on as it loads, the figure */
 .loader__ui { position: absolute; left: 50%; bottom: clamp(32px, 8vh, 80px); transform: translateX(-50%); z-index: 2; text-align: center;
@@ -493,9 +479,6 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
                         font: 600 14px/1 var(--text); color: var(--ink); }
 .rp-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--dot, #4cc3f2); }
 .rp-status--live { --dot: #5fe08a; } .rp-status--planned { --dot: #ffc531; }
-.rp-faq { margin: 0; display: grid; gap: 0; }
-.rp-faq dt { padding-top: 16px; border-top: 1px solid var(--rule); font: 700 17px/1.4 var(--text); color: var(--ink); }
-.rp-faq dd { margin: 6px 0 22px; font: 400 16px/1.65 var(--text); color: var(--ink-2); max-width: 65ch; }
 .rp-enquire, .rp-form button { margin-top: 8px; padding: 15px 24px; min-height: 48px; border: 0; border-radius: 12px; background: var(--accent, #00a2e5); color: #fff;
                                font: 700 15px/1 var(--text); cursor: pointer; transition: transform .18s ease-out, filter .2s; }
 .rp-enquire:hover, .rp-form button:not(:disabled):hover { filter: brightness(1.12); transform: translateY(-2px); }
@@ -507,12 +490,6 @@ html:has(.loader:not(.is-done)) :is(.explore, .map-credit) { opacity: 0; pointer
 .rp-form button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .rp-form .rp-note { margin-top: 0 !important; }
 /* a merged room's page: a section for each of the blueprint's rooms in it */
-.rp-parts { display: grid; gap: 8px; }
-.room-page .rp-part__title { margin: 28px 0 6px; font: 700 clamp(19px, 2vw, 22px)/1.3 var(--display); color: var(--ink); }
-.rp-parts > .rp-part__title:first-child { margin-top: 0; }
-.rp-part__title span { margin-right: 8px; font: 600 13px/1 'JetBrains Mono', ui-monospace, monospace; color: var(--accent); vertical-align: 3px; }
-.rp-soon { margin-left: 8px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,197,49,.5); font: 600 12px/1 var(--text); font-style: normal; color: #ffc531; vertical-align: 3px; }
-.rp-parts .rp-cards { margin-bottom: 6px; }
 
 /* the lift's ride left out of a walk upstairs: a quick dip (main.js pace) */
 .dip { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; background: #0c1836; }
@@ -612,3 +589,53 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .card .card__grid button { flex: none; white-space: nowrap; }
 }
 @media (max-height: 500px) { .card { width: 330px; padding: 14px 16px; } .card__points, .card__lede { display: none; } .card__title { font-size: 20px; margin-bottom: 0; } }
+
+/* ================================================================ the read (every room page)
+   One column with one rhythm: 16 px between paragraphs, 44 px above a heading, 12 px under it, and the same 24 px round
+   anything that isn't a paragraph. Nothing in columns that could leave a hole, nothing that waits to be scrolled to. */
+.room-page .rp-body { display: block; max-width: 800px; margin: 0 auto; padding: 8px 0 40px; }
+.room-page .rp-body > * { margin: 0; max-width: none; }
+.room-page .rp-body h2 { margin: 44px 0 12px; font-size: clamp(23px, 2.3vw, 29px); line-height: 1.2; text-wrap: balance; }
+.room-page .rp-body h2:first-child { margin-top: 0; }
+.room-page .rp-body p { font-size: 17px; line-height: 1.7; max-width: none; text-wrap: wrap; }
+.room-page .rp-body p + p { margin-top: 16px; }
+.room-page .rp-body > :is(.rp-rows, .rp-timeline, blockquote, .rp-photo, .rp-form) { margin-top: 24px; }
+.room-page .rp-body > h2 + :is(.rp-rows, .rp-timeline, .rp-form) { margin-top: 16px; }
+.room-page .rp-body > :is(.rp-rows, .rp-timeline, blockquote, .rp-photo) + p { margin-top: 24px; }
+.room-page .rp-body blockquote { padding: 4px 0 4px 22px; border: 0; border-left: 3px solid var(--accent); font-size: clamp(20px, 2vw, 25px); line-height: 1.45; }
+.room-page .rp-body .rp-sign { margin-top: 24px !important; }
+.room-page .rp-body .rp-act { margin-top: 28px; }
+/* a name and what it is, a line each */
+.rp-rows > div { display: grid; grid-template-columns: minmax(0, 13.5em) minmax(0, 1fr); gap: 4px 28px; padding: 13px 0; border-top: 1px solid var(--rule); }
+.rp-rows > div:last-child { border-bottom: 1px solid var(--rule); }
+.rp-rows dt { font: 700 17px/1.5 var(--text); color: var(--ink); }
+.rp-rows dd { margin: 0; font: 400 17px/1.6 var(--text); color: var(--ink-2); }
+.rp-timeline li { grid-template-columns: 120px 1fr; padding: 9px 0 9px 24px; }
+.rp-timeline li::before { top: 17px; }
+.rp-timeline strong { font: 700 17px/1.6 var(--text); }
+.rp-timeline span { font-size: 17px; }
+/* the hero of a room without a picture: as tall as its words, so the text starts right under it */
+.rp-hero.rp-hero--plain { min-height: 0; padding-top: clamp(40px, 7vh, 72px); padding-bottom: 36px; }
+.rp-hero--plain .rp-hero__text { width: 100%; max-width: 800px; margin: 0 auto; }
+.room-page .rp-hero--plain .rp-title { font-size: clamp(34px, 4vw, 56px); line-height: 1.08; text-wrap: balance; }
+.rp-foot > :first-child { flex: none; white-space: nowrap; }
+.rp-foot { max-width: 800px; margin-top: 8px; padding-left: 0; padding-right: 0; }
+@media (max-width: 880px) { .rp-foot { padding-left: clamp(18px, 4vw, 40px); padding-right: clamp(18px, 4vw, 40px); } }
+@media (max-width: 640px) {
+  .room-page .rp-body h2 { margin-top: 36px; }
+  .room-page .rp-body p, .rp-rows dt, .rp-rows dd, .rp-timeline span { font-size: 16px; }
+  .rp-rows > div { grid-template-columns: 1fr; padding: 12px 0; }
+  .rp-timeline li { grid-template-columns: 1fr; gap: 0; }
+  .rp-hero.rp-hero--plain { padding-top: 32px; padding-bottom: 26px; }
+}
+/* phones and narrow tablets: a room's opening is one column, its picture under the words at full width */
+@media (max-width: 900px) {
+  .rp-hero { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .rp-hero__visual { width: min(100%, 320px); margin: 12px auto; }
+}
+.rp-form { grid-template-columns: minmax(0, 1fr); }
+.rp-form label { grid-template-columns: minmax(0, 1fr); }
+.rp-form :is(input, select, textarea) { width: 100%; min-width: 0; box-sizing: border-box; }
+@media (max-width: 520px) { .rp-foot { flex-direction: column; align-items: flex-start; } }
+/* (one column: the flight line would run through the words) */
+@media (max-width: 900px) { .rp-flight, .rp-flight *, .rp-plane { visibility: hidden !important; } }
