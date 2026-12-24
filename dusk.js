@@ -30,7 +30,10 @@ export function gradeSky(image, sunDir) {
       const k = (y * W + x) * 4;
       let r = d[k], gg = d[k + 1], b = d[k + 2];
       const lum = 0.2126 * r + 0.7152 * gg + 0.0722 * b;
-      if (lum > 235 && el > 0.35) { r *= 0.86; gg *= 0.86; b *= 0.86; }   // (the photo's own midday sun, high up)
+      if (lum > 200 && el > 0.25) {   // (the photo's own midday sun, high up; eased in, or it draws a contour round every bright cloud)
+        const k1 = Math.min(1, (lum - 200) / 55), k2 = Math.min(1, (el - 0.25) / 0.2), dim = 1 - 0.14 * k1 * k1 * (3 - 2 * k1) * k2;
+        r *= dim; gg *= dim; b *= dim;
+      }
       // overhead: a touch deeper and clearer
       const deep = 1 - hz;
       r *= 1 - 0.1 * deep; gg *= 1 - 0.05 * deep;

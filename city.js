@@ -1432,25 +1432,5 @@ export function buildCity(o) {
     pads: pads.filter(([px, pz]) => Math.hypot(px - x, pz - z) < r).map((q) => q.map((v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))),
     walls: walls.filter(([wx, wz]) => Math.hypot(wx - x, wz - z) < r).length,
   });
-  /** the town as plain blocks, for the stand-in the 3D uses once the film has flown the visitor in (main.js, LITE;
-   *  data/town_standin.json, saved with __dbg.saveTown()): every building as it stands [x, z, yaw, w, d, h, colour],
-   *  the streets [width, x, z, x, z, ...], the lakes [x, z, r] */
-  function standIn() {
-    const r1 = (v) => Math.round(v * 10) / 10, out = [], c = new THREE.Color();
-    for (const [t, rec] of Object.entries(imps)) {
-      const b = bake[t], base = b.avg ?? new THREE.Color(0.7, 0.68, 0.64);
-      rec.items.forEach(([x, z, yaw, sx, sy, sz], i) => {
-        if (gone[t]?.has(i)) return;
-        out.push([r1(x), r1(z), +yaw.toFixed(3), r1(b.size.x * sx), r1(b.size.z * sz), r1(b.size.y * sy), c.copy(base).multiply(rec.tints[i]).getHex()]);
-      });
-    }
-    for (const [x, z, yaw, L2, W2, h] of sheds) out.push([r1(x), r1(z), +yaw.toFixed(3), r1(L2), r1(W2), r1(h), 0x9c9890]);
-    for (const [x, z, yaw, len, dep, h] of shops) out.push([r1(x), r1(z), +yaw.toFixed(3), r1(len), r1(dep), r1(h), 0xc9b9a2]);
-    return {
-      buildings: out,
-      roads: net.map(([pts, w]) => [r1(w), ...pts.flatMap(([x, z]) => [r1(x), r1(z)])]),
-      water: water.map(([x, z, r]) => [r1(x), r1(z), r1(r)]),
-    };
-  }
-  return { clearPath, fixReal, attachReal, probe, footprints, emptyFenced, near, standIn, streetLines: lit, roadNet: net };
+  return { clearPath, fixReal, attachReal, probe, footprints, emptyFenced, near, streetLines: lit, roadNet: net };
 }
