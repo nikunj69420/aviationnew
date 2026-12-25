@@ -86,7 +86,7 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
 
   // the villages, towns and trees: placed and built later if the caller defers them (main.js does: they're far off,
   // and the scene can show without them)
-  const scatter = () => {
+  const scatter = async (rest = () => {}) => {   // (rest: a breath between its parts, for the page's frames)
   // ---- where things may stand: outside the city, inside the haze, and keeping off the runway's approach lines
   const freeAt = (x, z, pad = 0) => outside(x, z) > 140 + pad && townAt(x, z) < 0.01 && Math.hypot(x, z) < 9800 && !(Math.abs(z + 395) < 260 && Math.abs(x) < 7000);
 
@@ -116,12 +116,14 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
       if (freeAt(x, z)) houses.push([x, z, v.yaw, 18 + rnd() * 22, 12 + rnd() * 14, 5 + rnd() * 5, (rnd() * HOUSE.length) | 0]);
     }
   }
+  await rest();
   // sheds and farmhouses scattered in the fields
   for (let i = 0; i < 900; i++) {
     const a = rnd() * Math.PI * 2, dist = 2700 + rnd() * 7000, x = Math.cos(a) * dist, z = Math.sin(a) * dist;
     if (freeAt(x, z)) houses.push([x, z, rnd() * Math.PI, 7 + rnd() * 14, 6 + rnd() * 8, 3.5 + rnd() * 3, (rnd() * HOUSE.length) | 0]);
   }
 
+  await rest();
   // ---- satellite towns: tower blocks on the skyline, in a loose grid with a few landmark towers
   const towers = [];   // [x, z, yaw, w, d, h, colourIndex]
   const TOWER = ['#d8d6cf', '#c9ccd0', '#b9c3cc', '#e0d9cc', '#a9b6c2', '#cdbfae'].map(srgb);
@@ -138,6 +140,7 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
     }
   }
 
+  await rest();
   // ---- trees: clumps round each village, lines along field edges, a few orchards
   const trees = [];    // [x, z, radius, height, colourIndex]
   const TREE = ['#3f5a2a', '#4a6631', '#35502a', '#56703a', '#2f4a25'].map(srgb);
@@ -147,6 +150,7 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
     const a = rnd() * Math.PI * 2, dist = 2600 + rnd() * 7200, x = Math.cos(a) * dist, z = Math.sin(a) * dist, dir = rnd() * Math.PI, n = 8 + rnd() * 34;
     for (let k = 0; k < n; k++) tree(x + Math.cos(dir) * k * 13, z + Math.sin(dir) * k * 13, 0.9);
   }
+  await rest();
   for (let i = 0; i < 40; i++) {                             // orchards: a small grid of round trees
     const a = rnd() * Math.PI * 2, dist = 2800 + rnd() * 6200, x = Math.cos(a) * dist, z = Math.sin(a) * dist, yaw = rnd() * Math.PI;
     for (let u = 0; u < 6 + rnd() * 6; u++) for (let w = 0; w < 5 + rnd() * 5; w++) {
@@ -156,6 +160,7 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
   }
   for (let i = 0; i < 2500; i++) { const a = rnd() * Math.PI * 2, dist = 2600 + rnd() * 7200; tree(Math.cos(a) * dist, Math.sin(a) * dist); }   // strays
 
+  await rest();
   // ---- the meshes
   const group = new THREE.Group(); group.name = 'outskirts';
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -173,6 +178,7 @@ export function buildOutskirts({ scene, grassMat, area, city, defer = null }) {
     return mesh;
   };
   boxes(houses, HOUSE, 0.95);
+  await rest();
   boxes(towers, TOWER, 0.9);   // (at 0.7 the far towers' sunlit faces glinted)
   const crown = new THREE.IcosahedronGeometry(1, 0).translate(0, 1, 0);
   const treeMesh = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), trees.length);

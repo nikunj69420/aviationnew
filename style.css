@@ -33,6 +33,15 @@ html.lenis-stopped { overflow: hidden; }   /* (stopped means stopped: a touch sc
 .film-wait { position: fixed; left: 50%; top: 24px; z-index: 7; transform: translate(-50%, -8px); opacity: 0; transition: opacity .3s, transform .3s;
   padding: 10px 16px; font: 500 14px/1.2 system-ui, sans-serif; color: #fff; }
 .film-wait.is-on { opacity: 1; transform: translate(-50%, 0); }
+/* (airside pressed before it's loaded: main.js airNotReady) */
+.air-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; white-space: pre-wrap; width: max-content; max-width: calc(100vw - 32px); padding: 12px 18px; background: rgba(11,22,58,.78); text-align: center; }
+.air-note b { font-weight: 650; } .air-note i { margin-left: -8px; font-style: normal; font-variant-numeric: tabular-nums; }
+.air-note button { min-height: 36px; padding: 6px 16px; border: 0; border-radius: 999px; font: 600 14px/1.2 system-ui, sans-serif; color: #0b163a; background: var(--accent); cursor: pointer; }
+/* (airside: from one viewpoint to another, a dip through the haze) */
+.air-dip { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; background: #b9b3ab; transition: opacity .4s ease-out; }
+/* (a phone out on the live airfield: reception's picture put away) */
+.is-airside .clips, .is-airside .film { visibility: hidden; }
+.air-dip.is-on { opacity: 1; transition: opacity .24s ease-in; }
 /* Skip, while a walk plays as video (main.js showSkip) */
 .clip-skip { position: fixed; right: 24px; bottom: 24px; z-index: 7; padding: 10px 18px; border: 0; border-radius: 999px; cursor: pointer;
   font: 600 14px/1.2 system-ui, sans-serif; letter-spacing: .02em; color: #fff; opacity: 0; transform: translateY(6px); transition: opacity .3s, transform .3s, background .2s; }

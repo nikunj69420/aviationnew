@@ -175,7 +175,10 @@ export function boxImpostor(renderer, model, env, S = 256) {
  * map (optional): real streets, footprints and areas (data/city_map.json, from OpenStreetMap); where inMap(x, z)
  * says so, the city follows them instead of the generated lattice (see "the real map" below).
  */
-export function buildCity(o) {
+export function buildCity(o) { const g = citySteps(o); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+/** The same, a piece at a time: a generator that yields every few milliseconds of work, so the page can go on drawing
+ *  while the city is built behind it (main.js inSlices) */
+export function* citySteps(o) {
   const C = CITY_CONFIG, { rnd } = o;
   const t0 = performance.now();
   const mark = (l) => { if (/[?&]debug/.test(location.search)) (window.__loadLog ||= []).push(`  city ${l} +${Math.round(performance.now() - t0)}ms`); };
@@ -401,7 +404,7 @@ export function buildCity(o) {
     for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i) / tile, pos.getZ(i) / tile);   // (the material's scale, as the strips')
     stripGeos[bin].push(g);
   };
-  const layAll = () => {
+  const layAll = function* () {
     // every carriageway's segments in a spatial hash
     const SC = 40, segHash = new Map(), hk = (x, z) => Math.floor(x / SC) * 100003 + Math.floor(z / SC);
     const hashAll = () => {
@@ -444,12 +447,15 @@ export function buildCity(o) {
       }
       return null;
     };
+    yield;
     for (const q of queue) if (q.kind === 'lane' && q.r.length > 1) {
+      yield;
       const a0 = ext(q, q.r[0], q.r[1]), a1 = ext(q, q.r[q.r.length - 1], q.r[q.r.length - 2]);
       if (a0 || a1) q.r = [...(a0 ? [a0] : []), ...q.r, ...(a1 ? [a1] : [])];
     }
     hashAll();
     for (const q of queue) {
+      yield;
       const { r, kind, w } = q;
       if (kind === 'lane') { strip(r, w, 0.026, 6, 'lane'); continue; }
       strip(r, w + 5, 0.025, 4, 'walk');                                  // the footpath either side
@@ -509,12 +515,13 @@ export function buildCity(o) {
   const airportOnly = (pts) => { const out = []; let cur = []; for (const p of pts) { if (o.inAirport(p[0], p[1]) || o.keepOut(p[0], p[1], -6) || !inTown(p)) { if (cur.length > 1) out.push(cur); cur = []; } else cur.push(p); } if (cur.length > 1) out.push(cur); return out; };
   const densify = (pts) => { const out = [pts[0]]; for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 15)); for (let k = 1; k <= n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); } return out; };
   for (const rd of realRoads) lay(densify(rd.pts), rd.w <= 5 ? 'lane' : rd.w >= 14 ? 'arterial' : 'street', rd.w, airportOnly);
-  layAll();
+  yield* layAll();
   const kerbMat = matte(new THREE.MeshStandardMaterial({ color: 0xc9c5bc, roughness: 0.9 }), 0.3);
   // (a divided road's median: a strip of weathered concrete, a shade darker than the kerbs)
   const medMat = matte(new THREE.MeshStandardMaterial({ color: 0xb9b3a7, roughness: 0.9 }), 0.3);
   for (const [bin, mat] of [['road', o.roadMat], ['walk', o.sidewalkMat], ['lane', o.laneMat], ['kerb', kerbMat], ['median', medMat]]) {
     if (!stripGeos[bin].length) continue;
+    yield;
     const m = new THREE.Mesh(mergeGeometries(stripGeos[bin]), mat); m.receiveShadow = true; o.scene.add(m);
   }
 
@@ -562,15 +569,20 @@ export function buildCity(o) {
   let wallMesh = null, carMesh = null, padMesh = null;
   /** is (px, pz) inside the rectangle centred on x, z, turned by yaw, half-sizes hx, hz */
   const inRect = (px, pz, x, z, yaw, hx, hz) => { const dx = px - x, dz = pz - z, c = Math.cos(yaw), s1 = Math.sin(yaw); return Math.abs(dx * c - dz * s1) < hx && Math.abs(dx * s1 + dz * c) < hz; };
+  /** a test of whether a point is in any of these rectangles ([x, z, yaw, half w, half d]), through a hash of 40 m cells */
+  const inAnyOf = (rects) => {
+    const S = 40, hash = new Map();
+    for (const q of rects) { const R = Math.hypot(q[3], q[4]) + 0.01; for (let i = Math.floor((q[0] - R) / S); i <= Math.floor((q[0] + R) / S); i++) for (let j = Math.floor((q[1] - R) / S); j <= Math.floor((q[1] + R) / S); j++) { const k = hkey(i, j), l = hash.get(k); if (l) l.push(q); else hash.set(k, [q]); } }
+    return (x, z) => { const l = hash.get(hkey(Math.floor(x / S), Math.floor(z / S))); if (l) for (const [ex, ez, yaw, hx, hz] of l) if (inRect(x, z, ex, ez, yaw, hx, hz)) return true; return false; };
+  };
   /** plots left without their building ([x, z, yaw, half w, half d]): their boundary wall and cars go (they stood
    *  round an empty plot, a fence round nothing) and the yard is laid to lawn with a tree. Before the compounds are
    *  built this edits the lists; after, it hides the instances. */
   const clearPlots = (rects) => {
     if (!rects.length) return;
     // (the plot is the compound round the building, often wider than the building itself: its whole wall goes)
-    const plots = pads.filter(([px, pz]) => rects.some(([ex, ez, yaw, hx, hz]) => inRect(px, pz, ex, ez, yaw, hx, hz)));
-    const inAny = (x, z) => rects.some(([ex, ez, yaw, hx, hz]) => inRect(x, z, ex, ez, yaw, hx, hz))
-      || plots.some(([px, pz, yaw, size]) => inRect(x, z, px, pz, yaw, size / 2 + 1, size / 2 + 1));
+    const inRects = inAnyOf(rects), plots = pads.filter(([px, pz]) => inRects(px, pz));
+    const inPlots = inAnyOf(plots.map(([px, pz, yaw, size]) => [px, pz, yaw, size / 2 + 1, size / 2 + 1])), inAny = (x, z) => inRects(x, z) || inPlots(x, z);
     if (!wallMesh) {
       for (const a of [cars, parked]) { const keep = a.filter(([x, z]) => !inAny(x, z)); a.length = 0; a.push(...keep); }
       for (const pd of pads) if (inAny(pd[0], pd[1])) { pd[5] = null; if (!pd[4]) { pd[4] = true; o.tree(pd[0], pd[1], rnd() < 0.3); } }
@@ -611,7 +623,7 @@ export function buildCity(o) {
    *  first, then the shop rows' plots, then gardens; bigger first) one that runs into a plot already kept, or into a
    *  building that isn't its own, is trimmed (a walled plot only so far that its building still fits), or else a
    *  garden or bare plot is left out. Then each walled plot gets its wall and cars. */
-  function tidyPads() {
+  function* tidyPads() {
     const M = 0.25, CS = 32, grid = new Map(), key = (i, j) => i * 100003 + j;
     const rectOf = (x, z, yaw, hx, hz) => ({ x, z, c: Math.cos(yaw), s: Math.sin(yaw), hx, hz });
     const hit = (a, b) => {
@@ -635,6 +647,7 @@ export function buildCity(o) {
     const out = new Set();
     let trimmed = 0;
     for (const i of order) {
+      yield;
       const [x, z, yaw, size, , wall] = pads[i];
       // (its own building, the one standing on it, never counts against it)
       const own = (q) => q.bld && Math.hypot(q.x - x, q.z - z) < size * 0.3;
@@ -649,8 +662,9 @@ export function buildCity(o) {
     for (const [x, z, yaw, size, , wall] of pads) if (wall) buildWalls(x, z, yaw, size, wall);
     console.info('plots tidied:', trimmed, 'trimmed,', out.size, 'left out');
   }
-  function flushCompounds() {
-    tidyPads();
+  function* flushCompounds() {
+    yield* tidyPads();
+    yield;
     const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), col = new THREE.Color();
 
     const inst = (geo, mat, items, set, color) => {
@@ -670,6 +684,7 @@ export function buildCity(o) {
         const r = rnd(), v = 0.42 + rnd() * 0.12;
         return r < 0.55 ? col.setRGB(v, v * 0.98, v * 0.93) : r < 0.8 ? col.setRGB(0.55 + rnd() * 0.06, 0.48 + rnd() * 0.05, 0.38) : col.setRGB(0.6, 0.38 + rnd() * 0.04, 0.32);
       });
+    yield;
     const w = wallMesh = inst(new THREE.BoxGeometry(1, 1.4, 0.23).translate(0, 0.7, 0), boxPhoto('acg_plaster', 2), walls,
       ([x, z, yaw, len]) => { p.set(x, 0, z); q.setFromEuler(e.set(0, yaw, 0)); sc.set(len, 1, 1); },
       () => (rnd() < 0.3 ? col.setHSL(0.03 + rnd() * 0.03, 0.35, 0.42 + rnd() * 0.08) : col.setHSL(0.09 + rnd() * 0.04, 0.12 + rnd() * 0.12, 0.46 + rnd() * 0.16)));
@@ -679,6 +694,7 @@ export function buildCity(o) {
     const paint = (g, c2) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(c2, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
     const car = mergeGeometries([paint(body, [1, 1, 1]), paint(cab, [0.12, 0.14, 0.17])]);
     const PAL = [0xf4f4f2, 0xf4f4f2, 0xdcdcdc, 0x9aa0a6, 0x2a2c30, 0x7a1d1d, 0x23407a, 0xc9b27a, 0xe8c22a];
+    yield;
     carMesh = inst(car, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.3 }), cars,
       ([x, z, yaw]) => { p.set(x, 0, z); q.setFromEuler(e.set(0, yaw, 0)); sc.set(1, 1, 1); },
       () => col.setHex(PAL[(rnd() * PAL.length) | 0]));
@@ -690,6 +706,7 @@ export function buildCity(o) {
   const parkBlocks = [];   // [x, z, yaw]: blocks left as a park (kept empty by the infill; laid to lawn in flushParks)
   let occFree = null;      // the infill's occupancy test, kept for probe() (a debug aid)
   for (let bx = E.x0; bx < E.x1; bx += B) for (let bz = E.z0; bz < E.z1; bz += B) {
+    yield;
     const [cx, cz] = warp(bx + B / 2, bz + B / 2);
     const dens = townAt(cx, cz);
     if (dens <= 0.04) continue;                            // past the town: country (outskirts.js)
@@ -741,19 +758,20 @@ export function buildCity(o) {
     }
   }
   mark('streets+blocks');
-  if (MAP) fillMap();
+  if (MAP) yield* fillMap();
   mark('real map');
   // the roadside hotels and landmark blocks (o.hero: [model, x, z, yaw]), at their real size
   PRI = 3;
   for (const [t, x, z, yaw] of o.hero ?? []) if (bake[t]) put(t, x, z, yaw, 1, 1, 1);
   PRI = 1;
-  separate();   // (first here, so the lots of any building it leaves out are found and filled by the infill)
-  infill();
+  yield* separate();   // (first here, so the lots of any building it leaves out are found and filled by the infill)
+  yield* infill();
   mark('infill');
   flushParks();
   cars.push(...parked);
-  flushCompounds();
+  yield* flushCompounds();
   flushBenches();
+  yield;
   mark('compounds');
   /** the park blocks: a lawn across the block (with its trees, planted above), so a park reads as a park and not
    *  as an empty lot of bare paving */
@@ -785,11 +803,12 @@ export function buildCity(o) {
    *  showed as bare brown ground. An occupancy grid of everything placed and every road laid finds them, and each gets
    *  a compound with a low-rise building, a shop row or a shed, lined up with the local streets. Parks, sports grounds,
    *  water and the real map's green areas stay open; towards the town's edge fewer lots are filled. */
-  function infill() {
+  function* infill() {
     const ti = performance.now();
-    const G = 4, occ = new Set(), key = (i, j) => i * 100003 + j;
-    const mark = (x, z, r) => { for (let i = Math.floor((x - r) / G); i <= Math.floor((x + r) / G); i++) for (let j = Math.floor((z - r) / G); j <= Math.floor((z + r) / G); j++) occ.add(key(i, j)); };
-    const free = (x, z, r) => { for (let i = Math.floor((x - r) / G); i <= Math.floor((x + r) / G); i++) for (let j = Math.floor((z - r) / G); j <= Math.floor((z + r) / G); j++) if (occ.has(key(i, j))) return false; return true; };
+    // (a byte a cell, over a square well past the town: many times quicker than a Set of cells)
+    const G = 4, N = 4096, H = N / 2, occ = new Uint8Array(N * N), at = (i, j) => (i + H) * N + j + H, cl = (v) => Math.max(-H, Math.min(H - 1, Math.floor(v / G)));
+    const mark = (x, z, r) => { const j0 = cl(z - r), j1 = cl(z + r); for (let i = cl(x - r), i1 = cl(x + r); i <= i1; i++) occ.fill(1, at(i, j0), at(i, j1) + 1); };
+    const free = (x, z, r) => { const j0 = cl(z - r), j1 = cl(z + r); for (let i = cl(x - r), i1 = cl(x + r); i <= i1; i++) for (let k = at(i, j0), k1 = at(i, j1); k <= k1; k++) if (occ[k]) return false; return true; };
     const why = /[?&]debug/.test(location.search) ? (window.__occWhy = []) : null, src = (k, x, z, r) => why?.push([k, Math.round(x), Math.round(z), Math.round(r)]);
     for (const [t, items] of Object.entries(list)) { const b = bake[t]; for (const [x, z, , sx, , sz] of items) { mark(x, z, Math.hypot(b.size.x * sx, b.size.z * sz) * 0.42); src(t, x, z, Math.hypot(b.size.x * sx, b.size.z * sz) * 0.42); } }
     for (const [x, z, , size, lawn] of pads) { mark(x, z, size * 0.5); src(lawn ? 'lawn' : 'pad', x, z, size * 0.5); }
@@ -798,7 +817,9 @@ export function buildCity(o) {
     for (const [x, z] of fields) { mark(x, z, 60); src('field', x, z, 60); }
     for (const [x, z, r] of water) { mark(x, z, r * 1.3); src('water', x, z, r * 1.3); }
     for (const [x, z] of parkBlocks) { mark(x, z, inner * 0.55); src('park', x, z, inner * 0.55); }
+    yield;
     for (const [r, w] of laid) for (let i = 1; i < r.length; i++) {
+      if (i === 1) yield;
       const [ax, az] = r[i - 1], [bx, bz] = r[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4));
       for (let k = 0; k <= n; k++) { mark(ax + (bx - ax) * k / n, az + (bz - az) * k / n, w / 2 + 0.5); src("road" + w, ax + (bx - ax) * k / n, az + (bz - az) * k / n, w / 2 + 0.5); }
     }
@@ -809,9 +830,11 @@ export function buildCity(o) {
     for (let gx = E.x0; gx < E.x1; gx += 13) for (let gz = E.z0; gz < E.z1; gz += 13) {
       const x = gx, z = gz;   // (an even grid: plots in rows)
       const dp = townAt(x, z);
+      if (gz === E.z0) yield;
       if (dp < 0.3) continue;                                                                    // (most of the bounds is country now: cheapest test first)
-      if (occ.has(key(Math.floor(x / G), Math.floor(z / G))) || !free(x, z, 6.5)) continue;
+      if (!free(x, z, 6.5)) continue;
       if (inArea(x, z)) continue;
+      yield;
       // the biggest lot that fits here, down to a narrow one (tight gaps get a small walk-up or a shop row)
       const fits = (rm) => free(x, z, rm * 0.54 + 0.5) && !blocked(x, z, rm * 0.5 + 2) && !nearAvenue(x, z, rm * 0.5 + 10);   // (up to the main roads' kerbs, as a town builds)
       // two standard plot sizes (a town's plots are laid out to a few sizes, not every size), room for the whole square
@@ -854,11 +877,12 @@ export function buildCity(o) {
   /** the real map's land: its own footprints first (each one a model of about its real height, fitted to the
    *  footprint), then plots along every real street, facing it: shops where it's tight, buildings in compounds
    *  further back; its parks, sports grounds and water in their real shapes */
-  function fillMap() {
+  function* fillMap() {
     // which model suits a height (m): the nearest real height among the types
     const byHeight = (h) => { let best = TYPES[0]; for (const t2 of TYPES) if (Math.abs(t2[1] - h) < Math.abs(best[1] - h) || (Math.abs(t2[1] - h) === Math.abs(best[1] - h) && rnd() < 0.5)) best = t2; return best[0]; };
     let real = 0;
     for (const f of feet) {
+      yield;
       if (blocked(f.x, f.z, 2) || f.w > 140 || f.d > 140) continue;
       const df = townAt(f.x, f.z);
       if (rnd() > (dense(f.x, f.z) ? built(df, f.x, f.z) : df * 1.1) * keep(f.x, f.z)) continue;
@@ -890,6 +914,7 @@ export function buildCity(o) {
     let plots = 0;
     for (let gx = b0.x0; gx < b0.x1; gx += S2) for (let gz = b0.z0; gz < b0.z1; gz += S2) {
       const x = gx, z = gz;   // (an even grid: plots in rows)
+      yield;
       if (!inMap(x, z) || blocked(x, z, 6)) continue;
       const dp = townAt(x, z);
       if (rnd() > built(dp, x, z)) continue;
@@ -927,6 +952,7 @@ export function buildCity(o) {
     const grass = matte(boxPhoto('leafy_grass', 5, { color: 0x9a9a72, normalScale: 0.6 }), 0.15), pitch = matte(boxPhoto('leafy_grass', 4, { color: 0x8a9a68, normalScale: 0.5 }), 0.15);
     const waterM = new THREE.MeshPhysicalMaterial({ color: 0x2c4f63, roughness: 0.08, metalness: 0.1, clearcoat: 1, envMapIntensity: 1.2 });
     for (const pl of polys) {
+      yield;
       if (pl.pts.length < 3) continue;
       { let sx = 0, sz = 0; for (const [x, z] of pl.pts) { sx += x; sz += z; } if (townAt(sx / pl.pts.length, sz / pl.pts.length) <= 0.04) continue; }
       const mat = pl.kind === 'water' ? waterM : pl.kind === 'pitch' ? pitch : grass;
@@ -941,15 +967,17 @@ export function buildCity(o) {
     }
     console.info('real map:', realRoads.length, 'streets,', real, 'real footprints,', plots, 'plots along the streets,', polys.length, 'areas');
   }
-  separate();   // (and again, for the infill's own)
+  yield* separate();   // (and again, for the infill's own)
   flushSheds();
+  yield;
   flushShops();
+  yield;
   /** Nothing stands inside anything else. The blocks, the real map's footprints and street plots, the hotels and the
    *  infill each keep their own rough spacing, and now and then two met: a tower standing in a shed's roof. Every
    *  building, shed and shop row is a rectangle on the ground; in order of precedence (the hotels, then the map's
    *  footprints, then the bigger first, sheds and shop rows last) each one that runs into one already kept is shrunk
    *  a little, or else left out (its plot stays, paved). */
-  function separate() {
+  function* separate() {
     const recs = [], M = 0;     // (touching is fine: towns here build wall to wall; into each other isn't, by any amount)
     for (const [t, items] of Object.entries(list)) {
       const b = bake[t];
@@ -977,7 +1005,9 @@ export function buildCity(o) {
     const clash = (r, k) => { let hit = false; const seen = new Set(); cellsOf(r, (c) => { if (hit) return; for (const q of grid.get(c) ?? []) if (!seen.has(q) && (seen.add(q), hits(r, k, q))) { hit = true; return; } }); return hit; };
     const out = new Set(), emptied = [];
     let shrunk = 0;
+    yield;
     for (const r of recs) {
+      yield;
       const k = !clash(r, 1) ? 1 : r.bld ? [0.88, 0.76, 0.64, 0.52].find((f) => !clash(r, f)) : undefined;
       if (!k) { out.add(r.it); emptied.push([r.it[0], r.it[1], r.it[2], r.hx + 4, r.hz + 4]); continue; }
       if (k < 1) { r.it[3] *= k; r.it[5] *= k; r.hx *= k; r.hz *= k; shrunk++; }
@@ -990,6 +1020,7 @@ export function buildCity(o) {
     const twins = (it, t) => { for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [q, qt] of near.get(cell(it[0] + i * NC, it[1] + j * NC)) ?? []) if (qt === t && q !== it && Math.hypot(q[0] - it[0], q[1] - it[1]) < NC) return true; return false; };
     let swapped = 0;
     for (const r of recs) {
+      yield;
       if (!r.bld || out.has(r.it)) continue;
       const it = r.it; let t = typeOf.get(it);
       if (r.pri < 3 && twins(it, t)) {
@@ -1072,6 +1103,7 @@ export function buildCity(o) {
   mark('sheds+shops');
   const imps = {};   // type -> { m (impostors), items, tints, real (the real model's parts, instanced) }
   for (const [t, items] of Object.entries(list)) {
+    yield;
     const b = bake[t], g = impostorBox(b);
     const m = new THREE.InstancedMesh(g, matsOf(b), items.length);
     // each building its own repaint: lighter or darker, a touch warmer or cooler (the same model repeated reads less)
@@ -1411,6 +1443,14 @@ export function buildCity(o) {
     for (const [x, z, yaw, len, dep] of shops) out.push([x, z, yaw, len, dep]);
     return out;
   }
+  /** the same with heights, for the town as plain boxes (boxcity.js): [x, z, yaw, w, d, h, kind] */
+  function boxes() {
+    const out = [];
+    for (const [t, rec] of Object.entries(imps)) { const b = bake[t]; rec.items.forEach(([x, z, yaw, sx, sy, sz], i) => { if (!gone[t]?.has(i)) out.push([x, z, yaw, b.size.x * sx, b.size.z * sz, b.size.y * sy, 0]); }); }
+    for (const [x, z, yaw, L2, W2, H] of sheds) out.push([x, z, yaw, L2, W2, H, 1]);
+    for (const [x, z, yaw, len, dep, h] of shops) out.push([x, z, yaw, len, dep, h, 2]);
+    return out;
+  }
   /** (debug) plots with a boundary wall still standing but nothing built on them: [x, z, size] */
   function emptyFenced() {
     const zero = new THREE.Matrix4(), m4 = new THREE.Matrix4();
@@ -1432,5 +1472,5 @@ export function buildCity(o) {
     pads: pads.filter(([px, pz]) => Math.hypot(px - x, pz - z) < r).map((q) => q.map((v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))),
     walls: walls.filter(([wx, wz]) => Math.hypot(wx - x, wz - z) < r).length,
   });
-  return { clearPath, fixReal, attachReal, probe, footprints, emptyFenced, near, streetLines: lit, roadNet: net };
+  return { clearPath, fixReal, attachReal, probe, footprints, boxes, emptyFenced, near, streetLines: lit, roadNet: net };
 }
